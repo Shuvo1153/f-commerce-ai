@@ -12,11 +12,11 @@ import {
   Post,
   Body,
   UnauthorizedException,
-  UploadedFile,
+  UploadedFiles,
   UseInterceptors,
   StreamableFile,
 } from "@nestjs/common";
-import { FileInterceptor } from "@nestjs/platform-express";
+import { FilesInterceptor } from "@nestjs/platform-express";
 import { Prisma } from "@prisma/client";
 import { randomUUID } from "crypto";
 import { mkdir, readFile, unlink, writeFile } from "fs/promises";
@@ -219,8 +219,8 @@ export class SellerController {
   }
 
   @Post("products")
-  @UseInterceptors(FileInterceptor("image", {
-    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  @UseInterceptors(FilesInterceptor("images", 8, {
+    limits: { fileSize: 5 * 1024 * 1024, files: 8 },
     fileFilter: (_request, file, callback) => {
       if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
         callback(new BadRequestException("Upload a JPEG, PNG, or WebP product image."), false);
@@ -232,7 +232,7 @@ export class SellerController {
   async createProduct(
     @Headers("authorization") authorization: string | undefined,
     @Body() body: unknown,
-    @UploadedFile() file?: { buffer: Buffer; mimetype: string },
+    @UploadedFiles() files?: { buffer: Buffer; mimetype: string }[],
   ) {
     const userId = getUserIdFromAuthorization(authorization);
     if (!isRecord(body)) throw new BadRequestException("Product details are required.");
@@ -259,8 +259,9 @@ export class SellerController {
     const category = await this.prisma.category.findUnique({ where: { id: categoryId }, select: { id: true } });
     if (!category) throw new BadRequestException("Choose a valid product category.");
 
-    const savedImage = file ? await this.saveProductImage(file) : null;
+    const savedImages: { path?: string; storagePath?: string; url: string }[] = [];
     try {
+      for (const file of files || []) savedImages.push(await this.saveProductImage(file));
       return await this.prisma.product.create({
         data: {
           sellerId: seller.id,
@@ -273,13 +274,73 @@ export class SellerController {
           discountPrice,
           stockQuantity,
           status: "ACTIVE",
-          ...(savedImage ? { images: { create: { imageUrl: savedImage.url, isPrimary: true } } } : {}),
+          ...(savedImages.length > 0 ? {
+            images: {
+              create: savedImages.map((image, sortOrder) => ({
+                imageUrl: image.url,
+                isPrimary: sortOrder === 0,
+                sortOrder,
+              })),
+            },
+          } : {}),
         },
         include: { category: true, images: true },
       });
     } catch (error) {
-      if (savedImage?.path) await unlink(savedImage.path);
-      if (savedImage?.storagePath) await this.deleteProductImage(savedImage.storagePath);
+      await this.deleteSavedProductImages(savedImages);
+      throw error;
+    }
+  }
+
+  @Post("products/:id/images")
+  @UseInterceptors(FilesInterceptor("images", 8, {
+    limits: { fileSize: 5 * 1024 * 1024, files: 8 },
+    fileFilter: (_request, file, callback) => {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
+        callback(new BadRequestException("Upload JPEG, PNG, or WebP product images."), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  async addProductImages(
+    @Headers("authorization") authorization: string | undefined,
+    @Param("id") id: string,
+    @UploadedFiles() files?: { buffer: Buffer; mimetype: string }[],
+  ) {
+    const userId = getUserIdFromAuthorization(authorization);
+    if (!files || files.length === 0) throw new BadRequestException("Choose at least one product image.");
+    const seller = await this.prisma.sellerProfile.findUnique({
+      where: { userId },
+      select: { id: true, verificationStatus: true },
+    });
+    if (!seller || seller.verificationStatus !== "VERIFIED") {
+      throw new ConflictException("An active business profile is required to add product images.");
+    }
+    const product = await this.prisma.product.findFirst({
+      where: { id, sellerId: seller.id },
+      select: { id: true, _count: { select: { images: true } } },
+    });
+    if (!product) throw new NotFoundException("Product not found for this business.");
+
+    const savedImages: { path?: string; storagePath?: string; url: string }[] = [];
+    try {
+      for (const file of files) savedImages.push(await this.saveProductImage(file));
+      const lastImage = await this.prisma.productImage.aggregate({
+        where: { productId: product.id },
+        _max: { sortOrder: true },
+      });
+      await this.prisma.productImage.createMany({
+        data: savedImages.map((image, index) => ({
+          productId: product.id,
+          imageUrl: image.url,
+          isPrimary: product._count.images === 0 && index === 0,
+          sortOrder: (lastImage._max.sortOrder ?? -1) + index + 1,
+        })),
+      });
+      return { success: true, added: savedImages.length };
+    } catch (error) {
+      await this.deleteSavedProductImages(savedImages);
       throw error;
     }
   }
@@ -421,6 +482,13 @@ export class SellerController {
     await mkdir(uploadsDirectory, { recursive: true });
     await writeFile(path, file.buffer, { flag: "wx" });
     return { path, url: `/api/v1/seller/product-images/${filename}` };
+  }
+
+  private async deleteSavedProductImages(images: { path?: string; storagePath?: string }[]) {
+    for (const image of images) {
+      if (image.path) await unlink(image.path);
+      if (image.storagePath) await this.deleteProductImage(image.storagePath);
+    }
   }
 
   private getSupabaseStorageConfig() {

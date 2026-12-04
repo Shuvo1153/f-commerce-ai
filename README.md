@@ -33,6 +33,30 @@ E-commerce marketplace based on the supplied technical architecture.
 
 Run `npm.cmd run dev` from the project root or the `frontend` folder to start both the frontend and backend together. The storefront runs at `http://localhost:3000`.
 
+## Homepage featured products
+
+Open `/admin/login` to sign in as an administrator, then use `/admin` to manage homepage slider sections and create additional admin accounts. Only existing admins can create additional accounts. Create as many sections as needed, select active products that have stock, and reorder sections and products without changing code. Each featured product rotates through its uploaded images every three seconds; sellers can upload up to eight images per product from the business dashboard.
+
+For the first administrator, set a private `ADMIN_BOOTSTRAP_KEY` in the root `.env` and restart the backend. Generate a strong key with:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+
+Open `/admin/setup`, enter that key, and create the owner account with a password of at least 12 characters. First-admin setup is disabled as soon as an admin exists; remove `ADMIN_BOOTSTRAP_KEY` from `.env` after setup. Keep the key private and never commit `.env`.
+
+Alternatively, an existing user can be granted the `ADMIN` role directly in PostgreSQL (replace the email):
+
+```sql
+INSERT INTO "UserRole" ("id", "userId", "role")
+SELECT gen_random_uuid()::text, "id", 'ADMIN'
+FROM "User"
+WHERE "email" = 'owner@example.com'
+ON CONFLICT ("userId", "role") DO NOTHING;
+```
+
+Use the database command above only to provision the first admin. Keep admin access limited to trusted accounts; admin APIs verify roles from the database, not client-provided data. Admin account creation requires a password of at least 12 characters.
+
 ## Product inventory
 
 Sellers enter a product's available quantity when publishing it and can view and update the exact quantity from the business dashboard. Customers only see whether a product is in stock or out of stock; exact quantities are not included in public product responses. Products with zero stock remain visible but cannot be added to the cart or ordered. Stock is reserved atomically when an order is placed to prevent overselling, and is returned if an online payment fails or is cancelled.

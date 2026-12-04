@@ -112,8 +112,9 @@ export default function BusinessDashboardPage() {
   const [updatingProductId, setUpdatingProductId] = useState("");
   const [productMessage, setProductMessage] = useState("");
   const [productForm, setProductForm] = useState<ProductForm>(emptyProduct);
-  const [productImage, setProductImage] = useState<File | null>(null);
-  const [productImagePreview, setProductImagePreview] = useState("");
+  const [productImages, setProductImages] = useState<File[]>([]);
+  const [productImagePreviews, setProductImagePreviews] = useState<string[]>([]);
+  const [uploadingImageProductId, setUploadingImageProductId] = useState("");
 
   useEffect(() => {
     const stored = localStorage.getItem("fcommerce.session");
@@ -146,14 +147,10 @@ export default function BusinessDashboardPage() {
   }, [router]);
 
   useEffect(() => {
-    if (!productImage) {
-      setProductImagePreview("");
-      return;
-    }
-    const previewUrl = URL.createObjectURL(productImage);
-    setProductImagePreview(previewUrl);
-    return () => URL.revokeObjectURL(previewUrl);
-  }, [productImage]);
+    const previewUrls = productImages.map((image) => URL.createObjectURL(image));
+    setProductImagePreviews(previewUrls);
+    return () => previewUrls.forEach((url) => URL.revokeObjectURL(url));
+  }, [productImages]);
 
   async function reloadDashboard() {
     if (!session) return;
@@ -169,7 +166,7 @@ export default function BusinessDashboardPage() {
     try {
       const formData = new FormData();
       Object.entries(productForm).forEach(([key, value]) => formData.append(key, value));
-      if (productImage) formData.append("image", productImage);
+      productImages.forEach((image) => formData.append("images", image));
       const response = await fetch(`${apiUrl}/seller/products`, {
         method: "POST",
         headers: { Authorization: `Bearer ${session.accessToken}` },
@@ -179,7 +176,7 @@ export default function BusinessDashboardPage() {
       await reloadDashboard();
       const stockQuantity = Number(productForm.stockQuantity);
       setProductForm(emptyProduct);
-      setProductImage(null);
+      setProductImages([]);
       setProductMessage(stockQuantity > 0
         ? `Product published with ${stockQuantity} units available.`
         : "Product published as out of stock. Customers can see it but cannot order it.");
@@ -249,6 +246,31 @@ export default function BusinessDashboardPage() {
       setError(requestError instanceof Error ? requestError.message : "Could not update product stock.");
     } finally {
       setUpdatingProductId("");
+    }
+  }
+
+  async function uploadProductImages(productId: string, images: File[]) {
+    if (!session || images.length === 0) return;
+    if (images.length > 8 || images.some((image) => image.size > 5 * 1024 * 1024)) {
+      setError("Choose up to 8 images, each 5 MB or smaller.");
+      return;
+    }
+    setUploadingImageProductId(productId);
+    setError("");
+    try {
+      const formData = new FormData();
+      images.forEach((image) => formData.append("images", image));
+      const response = await fetch(`${apiUrl}/seller/products/${productId}/images`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+        body: formData,
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      await reloadDashboard();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not upload product images.");
+    } finally {
+      setUploadingImageProductId("");
     }
   }
 
@@ -338,17 +360,18 @@ export default function BusinessDashboardPage() {
                   <label>Price (৳)<input type="number" value={productForm.price} onChange={(event) => setProductForm({ ...productForm, price: event.target.value })} required min="0.01" step="0.01" /></label>
                   <label>Discount price (৳)<input type="number" value={productForm.discountPrice} onChange={(event) => setProductForm({ ...productForm, discountPrice: event.target.value })} min="0.01" step="0.01" /></label>
                   <label>Available quantity<input type="number" value={productForm.stockQuantity} onChange={(event) => setProductForm({ ...productForm, stockQuantity: event.target.value })} required min="0" max="2147483647" step="1" /></label>
-                  <label className="business-field-wide">Product image<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
-                    const selected = event.target.files?.[0] || null;
-                    if (selected && selected.size > 5 * 1024 * 1024) {
-                      setError("Product images must be 5 MB or smaller.");
+                  <label className="business-field-wide">Product images<input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={(event) => {
+                    const selected = Array.from(event.target.files || []);
+                    if (selected.length > 8 || selected.some((image) => image.size > 5 * 1024 * 1024)) {
+                      setError("Choose up to 8 images, each 5 MB or smaller.");
                       event.target.value = "";
                       return;
                     }
                     setError("");
-                    setProductImage(selected);
-                  }} /><small>JPEG, PNG, or WebP · maximum 5 MB</small></label>
-                  {productImagePreview && <div className="business-image-preview business-field-wide"><img src={productImagePreview} alt="Selected product preview" /><span>{productImage?.name}</span><button type="button" onClick={() => setProductImage(null)}>Remove image</button></div>}
+                    setProductImages(selected);
+                  }} /><small>Up to 8 JPEG, PNG, or WebP images · maximum 5 MB each</small></label>
+                  {productImagePreviews.length > 0 && <div className="business-image-previews business-field-wide">{productImagePreviews.map((preview, index) => <img src={preview} alt={`Selected product image ${index + 1}`} key={preview} />)}</div>}
+                  {productImages.length > 0 && <button className="business-text-button business-field-wide" type="button" onClick={() => setProductImages([])}>Clear selected images</button>}
                   {productMessage && <p className="profile-success business-product-message">{productMessage}</p>}
                   <button className="profile-save business-field-wide" disabled={savingProduct}>{savingProduct ? "Publishing…" : "Publish product"}</button>
                 </form>
@@ -360,6 +383,8 @@ export default function BusinessDashboardPage() {
                   updatingProductId={updatingProductId}
                   onUpdateAvailability={updateProductAvailability}
                   onUpdateStock={updateProductStock}
+                  uploadingImageProductId={uploadingImageProductId}
+                  onUploadImages={uploadProductImages}
                 />
               </section>
             </div>
@@ -421,11 +446,15 @@ function ProductList({
   updatingProductId,
   onUpdateAvailability,
   onUpdateStock,
+  uploadingImageProductId,
+  onUploadImages,
 }: {
   products: Product[];
   updatingProductId: string;
   onUpdateAvailability: (productId: string, inStock: boolean) => void;
   onUpdateStock: (productId: string, stockQuantity: number) => void;
+  uploadingImageProductId: string;
+  onUploadImages: (productId: string, images: File[]) => void;
 }) {
   const [stockQuantities, setStockQuantities] = useState<Record<string, string>>({});
 
@@ -460,6 +489,20 @@ function ProductList({
                   : product.status === "ACTIVE" ? "Hide listing" : "Publish listing"}
               </button>
             )}
+          <label className="business-stock-toggle business-image-upload-label">
+            {uploadingImageProductId === product.id ? "Uploading…" : "Add images"}
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              disabled={uploadingImageProductId === product.id}
+              aria-label={`Add images to ${product.name}`}
+              onChange={(event) => {
+                onUploadImages(product.id, Array.from(event.currentTarget.files || []));
+                event.currentTarget.value = "";
+              }}
+            />
+          </label>
           </span>
           <form
             className="business-stock-editor"

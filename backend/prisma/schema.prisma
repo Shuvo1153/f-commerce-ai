@@ -129,6 +129,7 @@ model Product {
   seller        SellerProfile @relation(fields: [sellerId], references: [id])
   category      Category @relation(fields: [categoryId], references: [id])
   images        ProductImage[]
+  featuredIn    FeaturedProduct[]
   variants      ProductVariant[]
   wishlists     Wishlist[]
   cartItems     CartItem[]
@@ -145,6 +146,27 @@ model ProductImage {
   isPrimary  Boolean @default(false)
   sortOrder  Int @default(0)
   product    Product @relation(fields: [productId], references: [id])
+}
+
+model FeaturedSection {
+  id        String @id @default(uuid())
+  title     String
+  sortOrder Int @default(0)
+  products  FeaturedProduct[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model FeaturedProduct {
+  id        String @id @default(uuid())
+  sectionId String
+  productId String
+  sortOrder Int @default(0)
+  section   FeaturedSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([sectionId, productId])
+  @@index([sectionId, sortOrder])
 }
 
 model ProductVariant {

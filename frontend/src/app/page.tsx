@@ -4,7 +4,8 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AiChat from "../components/ai-chat";
-import { CatalogProduct, formatPrice, getProductImage, productPhotos } from "../lib/product-catalog";
+import FeaturedImageCarousel from "../components/featured-image-carousel";
+import { CatalogProduct, formatPrice, getProductImage } from "../lib/product-catalog";
 
 const apiUrl = "/api/v1";
 const categoryOrder = ["Electronics", "Shirts", "Pants", "Sneakers", "Perfumes", "Men's Collection", "Women's Collection", "Bags"];
@@ -32,6 +33,12 @@ type Session = {
   user: { id: string; name: string; email: string };
 };
 
+type FeaturedSection = {
+  id: string;
+  title: string;
+  products: { product: Omit<CatalogProduct, "inStock"> & { images: { id: string; imageUrl: string; isPrimary: boolean; sortOrder: number }[] } }[];
+};
+
 function readCart(): Cart {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem("fcommerce.cart") || "{}");
@@ -56,6 +63,7 @@ export default function Home() {
   const router = useRouter();
   const [session, setSession] = useState<Session | null>(null);
   const [products, setProducts] = useState<CatalogProduct[]>([]);
+  const [featuredSections, setFeaturedSections] = useState<FeaturedSection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -111,6 +119,28 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    let active = true;
+    const loadFeaturedSections = async () => {
+      try {
+        const response = await fetch(`${apiUrl}/featured`, { cache: "no-store" });
+        if (!response.ok) throw new Error("Featured sections could not be loaded.");
+        const sections = await response.json() as FeaturedSection[];
+        if (active) setFeaturedSections(sections);
+      } catch (requestError) {
+        if (active) console.error("Could not refresh featured products.", requestError);
+      }
+    };
+    void loadFeaturedSections();
+    const timer = window.setInterval(loadFeaturedSections, 15000);
+    window.addEventListener("focus", loadFeaturedSections);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", loadFeaturedSections);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!cartOpen) return;
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape") setCartOpen(false);
@@ -143,6 +173,10 @@ export default function Home() {
       .map((id) => products.find((product) => product.id === id))
       .filter((product): product is CatalogProduct => Boolean(product))
       .filter(productMatchesCategory);
+  const heroFeaturedProducts = featuredSections
+    .flatMap((section) => section.products.map(({ product }) => product))
+    .filter((product) => product.images.length > 0)
+    .slice(0, 2);
   const searchResultsActive = Boolean(search.trim() && (aiSearchLoading || aiSearchResultIds !== null || aiSearchNotice));
   const cartCount = Object.values(cart).reduce((total, quantity) => total + quantity, 0);
   const cartProducts = Object.entries(cart).map(([id, quantity]) => ({
@@ -500,10 +534,13 @@ export default function Home() {
                 <a className="hero-button" href="#products">Explore products <span>↗</span></a>
                 <div className="hero-proof"><span className="proof-avatars">✓</span><span><strong>Easy, reliable shopping</strong><small>From discovery to delivery</small></span></div>
               </div>
-              <div className="hero-art" aria-label="Featured electronics">
+              <div className="hero-art" aria-label="Featured products">
                 <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
-                <div className="hero-image-card hero-phone"><img src={productPhotos.Samsung} alt="Featured smartphone" /></div>
-                <div className="hero-image-card hero-headphones"><img src={productPhotos.Sony} alt="Featured headphones" /></div>
+                {heroFeaturedProducts.map((product, index) => (
+                  <Link href={`/products/${product.id}`} className={`hero-image-card ${index === 0 ? "hero-phone" : "hero-headphones"}`} key={product.id} aria-label={`View ${product.name}`}>
+                    <img src={product.images.find((image) => image.isPrimary)?.imageUrl || product.images[0].imageUrl} alt={product.name} />
+                  </Link>
+                ))}
                 <div className="hero-tag"><span>CURATED FOR YOU</span><strong>Fresh picks,</strong><strong>fair prices.</strong></div>
                 <span className="hero-sparkle sparkle-one">✳</span><span className="hero-sparkle sparkle-two">✦</span>
               </div>
@@ -514,6 +551,33 @@ export default function Home() {
               <div className="benefit-item"><span className="benefit-icon">↗</span><span><strong>Great value</strong><small>Fair prices, every day</small></span></div>
               <div className="benefit-item"><span className="benefit-icon">⌂</span><span><strong>Easy delivery</strong><small>From shop to your door</small></span></div>
             </section>
+            {featuredSections.map((section) => (
+              <section className="featured-section" key={section.id} aria-labelledby={`featured-heading-${section.id}`}>
+                <div className="featured-section-heading">
+                  <div><span className="section-kicker">FEATURED FINDS</span><h2 id={`featured-heading-${section.id}`}>{section.title}</h2></div>
+                </div>
+                <div className="featured-products-grid">
+                  {section.products.map(({ product }) => (
+                    <article className="featured-product-card" key={product.id}>
+                      <FeaturedImageCarousel
+                        productId={product.id}
+                        productName={product.name}
+                        images={product.images.map(({ id, imageUrl }) => ({ id: id || imageUrl, imageUrl }))}
+                      />
+                      <div className="featured-product-information">
+                        <span className="product-category">{product.category?.name || product.brand}</span>
+                        <h3><Link href={`/products/${product.id}`}>{product.name}</Link></h3>
+                        <p>{product.description}</p>
+                        <div className="featured-product-meta">
+                          <span>{product.seller?.businessName || "Marketplace seller"}</span>
+                          <strong>{formatPrice(product.discountPrice || product.price)}</strong>
+                        </div>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            ))}
           </>
         )}
 
