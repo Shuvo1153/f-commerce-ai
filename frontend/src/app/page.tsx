@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AiChat from "../components/ai-chat";
 import FeaturedImageCarousel from "../components/featured-image-carousel";
+import NewArrivalsCarousel from "../components/new-arrivals-carousel";
 import { CatalogProduct, formatPrice, getProductImage } from "../lib/product-catalog";
 
 const apiUrl = "/api/v1";
@@ -565,6 +566,8 @@ export default function Home() {
                 <span className="hero-sparkle sparkle-one">✳</span><span className="hero-sparkle sparkle-two">✦</span>
               </div>
             </section>
+
+            <NewArrivalsCarousel />
 
             <section className="benefit-row" id="benefits" aria-label="Shopping benefits">
               <div className="benefit-item"><span className="benefit-icon">◇</span><span><strong>Trusted sellers</strong><small>Quality you can count on</small></span></div>

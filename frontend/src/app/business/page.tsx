@@ -178,8 +178,8 @@ export default function BusinessDashboardPage() {
       setProductForm(emptyProduct);
       setProductImages([]);
       setProductMessage(stockQuantity > 0
-        ? `Product published with ${stockQuantity} units available.`
-        : "Product published as out of stock. Customers can see it but cannot order it.");
+        ? `Product submitted for admin review with ${stockQuantity} units available.`
+        : "Product submitted for admin review. It will be available to customers after approval and once it is in stock.");
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "Could not publish the product.");
     } finally {
@@ -351,7 +351,7 @@ export default function BusinessDashboardPage() {
           {view === "products" && (
             <div className="business-product-layout">
               <section className="business-panel business-product-form-panel">
-                <div className="business-panel-heading"><div><h2>Add a product</h2><p>New products go live as soon as they’re published.</p></div></div>
+                <div className="business-panel-heading"><div><h2>Add a product</h2><p>New products are reviewed by an admin before they go live.</p></div></div>
                 <form className="business-product-form" onSubmit={createProduct}>
                   <label>Product name<input value={productForm.name} onChange={(event) => setProductForm({ ...productForm, name: event.target.value })} required maxLength={160} /></label>
                   <label>Brand<input value={productForm.brand} onChange={(event) => setProductForm({ ...productForm, brand: event.target.value })} required maxLength={100} /></label>
@@ -373,11 +373,11 @@ export default function BusinessDashboardPage() {
                   {productImagePreviews.length > 0 && <div className="business-image-previews business-field-wide">{productImagePreviews.map((preview, index) => <img src={preview} alt={`Selected product image ${index + 1}`} key={preview} />)}</div>}
                   {productImages.length > 0 && <button className="business-text-button business-field-wide" type="button" onClick={() => setProductImages([])}>Clear selected images</button>}
                   {productMessage && <p className="profile-success business-product-message">{productMessage}</p>}
-                  <button className="profile-save business-field-wide" disabled={savingProduct}>{savingProduct ? "Publishing…" : "Publish product"}</button>
+                  <button className="profile-save business-field-wide" disabled={savingProduct}>{savingProduct ? "Submitting…" : "Submit for review"}</button>
                 </form>
               </section>
               <section className="business-panel">
-                <div className="business-panel-heading"><div><h2>Published products</h2><p>{dashboard.products.length} total listings</p></div></div>
+                <div className="business-panel-heading"><div><h2>Your product listings</h2><p>{dashboard.products.length} total listings</p></div></div>
                 <ProductList
                   products={dashboard.products}
                   updatingProductId={updatingProductId}
@@ -475,9 +475,12 @@ function ProductList({
               {product.stockQuantity > 0 ? `${product.stockQuantity} in stock` : "Out of stock"}
             </span>
             <span className={`business-order-status status-${product.status.toLowerCase()}`}>
-              {product.status === "ACTIVE" ? "Published" : product.status === "INACTIVE" ? "Hidden" : "Draft"}
+              {product.status === "ACTIVE" ? "Published"
+                : product.status === "INACTIVE" ? "Hidden"
+                  : product.status === "PENDING" ? "Pending review"
+                    : product.status === "REJECTED" ? "Rejected" : "Draft"}
             </span>
-            {product.status !== "DRAFT" && (
+            {(product.status === "ACTIVE" || product.status === "INACTIVE") && (
               <button
                 className="business-stock-toggle"
                 type="button"

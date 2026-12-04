@@ -77,6 +77,7 @@ async function main() {
         description: product.description,
         price: product.price,
         status: ProductStatus.ACTIVE,
+        approvedAt: new Date(),
       },
     });
   }

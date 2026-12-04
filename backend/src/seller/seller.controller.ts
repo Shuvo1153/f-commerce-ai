@@ -275,7 +275,7 @@ export class SellerController {
           price,
           discountPrice,
           stockQuantity,
-          status: "ACTIVE",
+          status: "PENDING",
           ...(savedImages.length > 0 ? {
             images: {
               create: savedImages.map((image, sortOrder) => ({
@@ -404,8 +404,8 @@ export class SellerController {
       select: { id: true, status: true },
     });
     if (!product) throw new NotFoundException("Product not found for this business.");
-    if (product.status === "DRAFT") {
-      throw new ConflictException("Draft products cannot be marked in stock or out of stock.");
+    if (product.status === "DRAFT" || product.status === "PENDING" || product.status === "REJECTED") {
+      throw new ConflictException("Only admin-approved products can be published or hidden.");
     }
 
     const status = body.inStock ? "ACTIVE" : "INACTIVE";

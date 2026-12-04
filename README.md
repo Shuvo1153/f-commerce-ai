@@ -37,6 +37,12 @@ Run `npm.cmd run dev` from the project root or the `frontend` folder to start bo
 
 Open `/admin/login` to sign in as an administrator, then use `/admin` to manage homepage slider sections and create additional admin accounts. Only existing admins can create additional accounts. Create as many sections as needed, select active products that have stock, and reorder sections and products without changing code. Each featured product rotates through its uploaded images every three seconds; sellers can upload up to eight images per product from the business dashboard.
 
+## Product review and New Arrivals
+
+Seller-submitted products start in **Pending review** and stay hidden from customers until an admin approves them from `/admin`. Rejected listings remain hidden and can be reviewed again by an admin. Sellers can manage stock and images while a product is pending, but cannot publish or hide a listing before approval. Existing active and inactive listings are preserved as approved by the database migration.
+
+The homepage New Arrivals carousel loads the 12 newest approved, active, in-stock products that have uploaded images. It advances every three seconds, loops continuously, supports arrows, pagination, and touch swipes, and refreshes its data every 15 seconds and when the page regains focus.
+
 For the first administrator, set a private `ADMIN_BOOTSTRAP_KEY` in the root `.env` and restart the backend. Generate a strong key with:
 
 ```powershell

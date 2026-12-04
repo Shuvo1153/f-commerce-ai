@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { formatPrice } from "../../lib/product-catalog";
 
 const apiUrl = "/api/v1";
 
@@ -20,6 +21,21 @@ type FeaturedSection = {
   title: string;
   sortOrder: number;
   products: { id: string; product: AdminProduct }[];
+};
+
+type ProductForReview = {
+  id: string;
+  name: string;
+  brand: string;
+  description: string;
+  price: string | number;
+  discountPrice: string | number | null;
+  stockQuantity: number;
+  status: "PENDING" | "REJECTED";
+  createdAt: string;
+  images: { id: string; imageUrl: string; isPrimary: boolean; sortOrder: number }[];
+  category: { name: string } | null;
+  seller: { businessName: string } | null;
 };
 
 type AdminData = { sections: FeaturedSection[]; products: AdminProduct[] };
@@ -40,6 +56,7 @@ export default function AdminDashboardPage() {
   const router = useRouter();
   const [token, setToken] = useState("");
   const [data, setData] = useState<AdminData | null>(null);
+  const [reviewProducts, setReviewProducts] = useState<ProductForReview[]>([]);
   const [sectionTitle, setSectionTitle] = useState("");
   const [adminAccount, setAdminAccount] = useState({ name: "", email: "", password: "" });
   const [editedTitles, setEditedTitles] = useState<Record<string, string>>({});
@@ -50,13 +67,19 @@ export default function AdminDashboardPage() {
   const [notice, setNotice] = useState("");
 
   async function loadAdminData(accessToken: string) {
-    const response = await fetch(`${apiUrl}/featured/admin`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-      cache: "no-store",
-    });
-    if (!response.ok) throw new Error(await responseError(response));
-    const result = await response.json() as AdminData;
+    const headers = { Authorization: `Bearer ${accessToken}` };
+    const [featuredResponse, reviewResponse] = await Promise.all([
+      fetch(`${apiUrl}/featured/admin`, { headers, cache: "no-store" }),
+      fetch(`${apiUrl}/products/admin/review`, { headers, cache: "no-store" }),
+    ]);
+    if (!featuredResponse.ok) throw new Error(await responseError(featuredResponse));
+    if (!reviewResponse.ok) throw new Error(await responseError(reviewResponse));
+    const [result, products] = await Promise.all([
+      featuredResponse.json() as Promise<AdminData>,
+      reviewResponse.json() as Promise<ProductForReview[]>,
+    ]);
     setData(result);
+    setReviewProducts(products);
     setEditedTitles(Object.fromEntries(result.sections.map((section) => [section.id, section.title])));
   }
 
@@ -138,6 +161,14 @@ export default function AdminDashboardPage() {
       request(`/featured/admin/sections/${section.id}/products`, "PUT", { productIds }));
   }
 
+  function updateProductReview(product: ProductForReview, decision: "APPROVE" | "REJECT") {
+    const message = decision === "APPROVE"
+      ? `${product.name} approved. It can appear in New Arrivals when it has stock and an uploaded image.`
+      : `${product.name} rejected.`;
+    void finishMutation(`review-${product.id}`, () =>
+      request(`/products/admin/${product.id}/review`, "PATCH", { decision }), message);
+  }
+
   function moveProduct(section: FeaturedSection, index: number, direction: -1 | 1) {
     const productIds = section.products.map(({ product }) => product.id);
     const target = index + direction;
@@ -161,6 +192,35 @@ export default function AdminDashboardPage() {
         </div>
         {error && <div className="profile-alert" role="alert">{error} <Link href="/admin/login">Admin sign in</Link></div>}
         {notice && <p className="profile-success admin-notice" role="status">{notice}</p>}
+
+        <section className="admin-panel">
+          <div className="admin-panel-heading">
+            <div><h2>Review seller products</h2><p>Approve a listing to make it visible in the marketplace and New Arrivals.</p></div>
+          </div>
+          {reviewProducts.length === 0 ? (
+            <p className="admin-empty-section">No products are waiting for review.</p>
+          ) : (
+            <ul className="admin-review-list">
+              {reviewProducts.map((product) => (
+                <li className="admin-review-card" key={product.id}>
+                  {product.images[0]?.imageUrl
+                    ? <img src={product.images[0].imageUrl} alt="" />
+                    : <span className="business-product-placeholder">▦</span>}
+                  <div className="admin-review-details">
+                    <strong>{product.name}</strong>
+                    <small>{product.category?.name || product.brand} · {product.seller?.businessName || "Marketplace seller"}</small>
+                    <span>{formatPrice(product.discountPrice || product.price)} · {product.stockQuantity} in stock · {product.status === "PENDING" ? "Pending review" : "Previously rejected"}</span>
+                    <p>{product.description}</p>
+                  </div>
+                  <div className="admin-review-actions">
+                    <button type="button" className="business-stock-toggle" disabled={Boolean(saving)} onClick={() => updateProductReview(product, "APPROVE")}>Approve</button>
+                    <button type="button" className="business-stock-toggle admin-delete-button" disabled={Boolean(saving)} onClick={() => updateProductReview(product, "REJECT")}>Reject</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
 
         <section className="admin-panel">
           <div className="admin-panel-heading"><div><h2>Create an admin account</h2><p>Only current admins can create another administrator account.</p></div></div>

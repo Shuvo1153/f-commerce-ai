@@ -35,6 +35,8 @@ enum ProductStatus {
   DRAFT
   ACTIVE
   INACTIVE
+  PENDING
+  REJECTED
 }
 
 model User {
@@ -126,6 +128,7 @@ model Product {
   discountPrice Decimal? @db.Decimal(12, 2)
   stockQuantity Int @default(0)
   status        ProductStatus @default(DRAFT)
+  approvedAt    DateTime?
   seller        SellerProfile @relation(fields: [sellerId], references: [id])
   category      Category @relation(fields: [categoryId], references: [id])
   images        ProductImage[]
@@ -137,6 +140,8 @@ model Product {
   reviews       Review[]
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
+
+  @@index([status, approvedAt, createdAt])
 }
 
 model ProductImage {
