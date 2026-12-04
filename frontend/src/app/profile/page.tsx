@@ -1,19 +1,20 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 const apiUrl = "/api/v1";
 
 type Session = {
   accessToken: string;
-  user: { id: string; name: string; email: string };
+  user: { id: string; name: string; email: string; avatarUrl?: string | null };
 };
 
 type Profile = {
   id: string;
   name: string;
   email: string;
+  avatarUrl: string | null;
   phone: string | null;
   createdAt: string;
   defaultAddress: {
@@ -84,6 +85,14 @@ function formatDate(value: string) {
 }
 
 async function errorMessage(response: Response) {
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.includes("json")) {
+    if (response.status >= 500) {
+      return "The service is temporarily unavailable. Please wait a moment, then refresh the page.";
+    }
+    return "The server returned an unexpected response. Please refresh the page and try again.";
+  }
+
   const data = await response.json() as { message?: string | string[] };
   return Array.isArray(data.message) ? data.message.join(" ") : data.message || "Something went wrong. Please try again.";
 }
@@ -97,8 +106,11 @@ export default function ProfilePage() {
   const [address, setAddress] = useState<AddressForm>(emptyAddress);
   const [loading, setLoading] = useState(true);
   const [profileSaving, setProfileSaving] = useState(false);
+  const [avatarSaving, setAvatarSaving] = useState(false);
   const [addressSaving, setAddressSaving] = useState(false);
   const [profileMessage, setProfileMessage] = useState("");
+  const [avatarMessage, setAvatarMessage] = useState("");
+  const [avatarError, setAvatarError] = useState("");
   const [addressMessage, setAddressMessage] = useState("");
   const [error, setError] = useState("");
   const [sellerProfile, setSellerProfile] = useState<SellerProfile | null>(null);
@@ -118,6 +130,8 @@ export default function ProfilePage() {
   const [purchases, setPurchases] = useState<PurchaseOrder[]>([]);
   const [confirmationMessage, setConfirmationMessage] = useState("");
   const previousPurchases = useRef<PurchaseOrder[]>([]);
+  const albumPhotoInput = useRef<HTMLInputElement>(null);
+  const cameraPhotoInput = useRef<HTMLInputElement>(null);
 
   const refreshPurchases = useCallback(async (detectConfirmations: boolean) => {
     if (!session) return;
@@ -179,6 +193,12 @@ export default function ProfilePage() {
         return response.json() as Promise<Profile>;
       })
       .then((data) => {
+        const updatedSession = {
+          ...currentSession,
+          user: { ...currentSession.user, avatarUrl: data.avatarUrl },
+        };
+        localStorage.setItem("fcommerce.session", JSON.stringify(updatedSession));
+        setSession(updatedSession);
         setProfile(data);
         setName(data.name);
         setPhone(data.phone || "");
@@ -216,6 +236,52 @@ export default function ProfilePage() {
       .catch((requestError: Error) => setSellerError(requestError.message))
       .finally(() => setSellerLoading(false));
   }, [router]);
+
+  async function uploadAvatar(file: File) {
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setAvatarError("Choose a JPEG, PNG, or WebP photo.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAvatarError("Your photo must be 5 MB or smaller.");
+      return;
+    }
+    if (!session) return;
+
+    setAvatarSaving(true);
+    setAvatarMessage("");
+    setAvatarError("");
+    try {
+      const formData = new FormData();
+      formData.append("image", file);
+      const response = await fetch(`${apiUrl}/auth/me/avatar`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+        body: formData,
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const result = await response.json() as { avatarUrl?: unknown };
+      const avatarUrl = result.avatarUrl;
+      if (typeof avatarUrl !== "string") {
+        throw new Error("The server did not return your updated profile photo.");
+      }
+      setProfile((current) => current ? { ...current, avatarUrl } : current);
+      const updatedSession = { ...session, user: { ...session.user, avatarUrl } };
+      localStorage.setItem("fcommerce.session", JSON.stringify(updatedSession));
+      setSession(updatedSession);
+      setAvatarMessage("Your profile photo has been updated.");
+    } catch (requestError) {
+      setAvatarError(requestError instanceof Error ? requestError.message : "Could not update your profile photo.");
+    } finally {
+      setAvatarSaving(false);
+    }
+  }
+
+  function handlePhotoSelection(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (file) void uploadAvatar(file);
+  }
 
   async function saveProfile(event: FormEvent) {
     event.preventDefault();
@@ -318,7 +384,9 @@ export default function ProfilePage() {
         <div className="shop-container profile-header">
           <a className="profile-back" href="/" aria-label="Back to shop"><span aria-hidden="true">←</span> Continue shopping</a>
           <a className="shop-brand profile-header-brand" href="/" aria-label="F-Commerce home"><span className="brand-mark">f</span><span>fcommerce<span className="brand-dot">.</span></span></a>
-          <a className="header-avatar" href="/profile" aria-label="My profile" title="My profile">{initials || "F"}</a>
+          <a className="header-avatar" href="/profile" aria-label="My profile" title="My profile">
+            {profile.avatarUrl ? <img src={profile.avatarUrl} alt="" /> : initials || "F"}
+          </a>
         </div>
       </header>
 
@@ -330,7 +398,20 @@ export default function ProfilePage() {
 
         <div className="profile-layout">
           <aside className="profile-summary">
-            <div className="profile-avatar">{initials || "F"}</div>
+            <div className="profile-avatar">
+              {profile.avatarUrl ? <img src={profile.avatarUrl} alt={`${profile.name}'s profile`} /> : initials || "F"}
+            </div>
+            <input ref={albumPhotoInput} className="profile-photo-input" type="file" accept="image/jpeg,image/png,image/webp" onChange={handlePhotoSelection} />
+            <input ref={cameraPhotoInput} className="profile-photo-input" type="file" accept="image/jpeg,image/png,image/webp" capture="user" onChange={handlePhotoSelection} />
+            <div className="profile-photo-actions">
+              <button type="button" onClick={() => albumPhotoInput.current?.click()} disabled={avatarSaving}>
+                {avatarSaving ? "Uploading…" : profile.avatarUrl ? "Change photo" : "Choose photo"}
+              </button>
+              <button type="button" onClick={() => cameraPhotoInput.current?.click()} disabled={avatarSaving}>Take photo</button>
+            </div>
+            <small className="profile-photo-hint">JPEG, PNG, or WebP · up to 5 MB</small>
+            {avatarError && <p className="profile-photo-error" role="alert">{avatarError}</p>}
+            {avatarMessage && <p className="profile-photo-success" role="status">{avatarMessage}</p>}
             <h2>{profile.name}</h2>
             <p>{profile.email}</p>
             <span className="profile-status"><i /> Customer account</span>

@@ -5,7 +5,6 @@ import {
   Get,
   Header,
   Headers,
-  InternalServerErrorException,
   NotFoundException,
   Param,
   Patch,
@@ -19,12 +18,10 @@ import {
 import { FilesInterceptor } from "@nestjs/platform-express";
 import { Prisma } from "@prisma/client";
 import { randomUUID } from "crypto";
-import { mkdir, readFile, unlink, writeFile } from "fs/promises";
-import { join } from "path";
+import { readFile } from "fs/promises";
 import { getUserIdFromAuthorization } from "../auth/access-token";
 import { PrismaService } from "../prisma.service";
-
-const uploadsDirectory = join(__dirname, "..", "..", "..", "uploads");
+import { ImageStorageService, StoredImage } from "../storage/image-storage.service";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -68,7 +65,10 @@ function createSlug(value: string): string {
 
 @Controller("seller")
 export class SellerController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly imageStorage: ImageStorageService,
+  ) {}
 
   @Get("me")
   async getSellerProfile(@Headers("authorization") authorization?: string) {
@@ -259,9 +259,11 @@ export class SellerController {
     const category = await this.prisma.category.findUnique({ where: { id: categoryId }, select: { id: true } });
     if (!category) throw new BadRequestException("Choose a valid product category.");
 
-    const savedImages: { path?: string; storagePath?: string; url: string }[] = [];
+    const savedImages: StoredImage[] = [];
     try {
-      for (const file of files || []) savedImages.push(await this.saveProductImage(file));
+      for (const file of files || []) {
+        savedImages.push(await this.imageStorage.saveImage(file, "/api/v1/seller/product-images"));
+      }
       return await this.prisma.product.create({
         data: {
           sellerId: seller.id,
@@ -287,7 +289,7 @@ export class SellerController {
         include: { category: true, images: true },
       });
     } catch (error) {
-      await this.deleteSavedProductImages(savedImages);
+      await Promise.all(savedImages.map((image) => this.imageStorage.removeImage(image)));
       throw error;
     }
   }
@@ -323,9 +325,11 @@ export class SellerController {
     });
     if (!product) throw new NotFoundException("Product not found for this business.");
 
-    const savedImages: { path?: string; storagePath?: string; url: string }[] = [];
+    const savedImages: StoredImage[] = [];
     try {
-      for (const file of files) savedImages.push(await this.saveProductImage(file));
+      for (const file of files) {
+        savedImages.push(await this.imageStorage.saveImage(file, "/api/v1/seller/product-images"));
+      }
       const lastImage = await this.prisma.productImage.aggregate({
         where: { productId: product.id },
         _max: { sortOrder: true },
@@ -340,7 +344,7 @@ export class SellerController {
       });
       return { success: true, added: savedImages.length };
     } catch (error) {
-      await this.deleteSavedProductImages(savedImages);
+      await Promise.all(savedImages.map((image) => this.imageStorage.removeImage(image)));
       throw error;
     }
   }
@@ -422,7 +426,7 @@ export class SellerController {
     if (!match) throw new BadRequestException("Invalid product image name.");
     const contentType = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" }[match[2]];
     try {
-      return new StreamableFile(await readFile(join(uploadsDirectory, filename)), {
+      return new StreamableFile(await readFile(this.imageStorage.getLocalImagePath(filename)), {
         type: contentType,
         disposition: "inline",
       });
@@ -431,99 +435,6 @@ export class SellerController {
         throw new NotFoundException("Product image not found.");
       }
       throw error;
-    }
-  }
-
-  private async saveProductImage(file: { buffer: Buffer; mimetype: string }) {
-    let extension: "jpg" | "png" | "webp";
-    if (file.buffer.length >= 3 && file.buffer[0] === 0xff && file.buffer[1] === 0xd8 && file.buffer[2] === 0xff) {
-      extension = "jpg";
-    } else if (file.buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-      extension = "png";
-    } else if (file.buffer.length >= 12 &&
-        file.buffer.toString("ascii", 0, 4) === "RIFF" &&
-        file.buffer.toString("ascii", 8, 12) === "WEBP") {
-      extension = "webp";
-    } else {
-      throw new BadRequestException("The uploaded file is not a valid JPEG, PNG, or WebP image.");
-    }
-
-    const expectedMimeType = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" }[extension];
-    if (file.mimetype !== expectedMimeType) {
-      throw new BadRequestException("The uploaded image type does not match its file contents.");
-    }
-
-    const filename = `${randomUUID()}.${extension}`;
-    const storage = this.getSupabaseStorageConfig();
-    if (storage) {
-      const objectPath = `${encodeURIComponent(storage.bucket)}/${filename}`;
-      const response = await fetch(`${storage.url}/storage/v1/object/${objectPath}`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${storage.serviceRoleKey}`,
-          apikey: storage.serviceRoleKey,
-          "Content-Type": expectedMimeType,
-          "x-upsert": "false",
-        },
-        body: new Uint8Array(file.buffer),
-      });
-      if (!response.ok) {
-        throw new InternalServerErrorException(
-          `Supabase Storage could not save the product image (HTTP ${response.status}).`,
-        );
-      }
-      return {
-        storagePath: objectPath,
-        url: `${storage.url}/storage/v1/object/public/${objectPath}`,
-      };
-    }
-
-    const path = join(uploadsDirectory, filename);
-    await mkdir(uploadsDirectory, { recursive: true });
-    await writeFile(path, file.buffer, { flag: "wx" });
-    return { path, url: `/api/v1/seller/product-images/${filename}` };
-  }
-
-  private async deleteSavedProductImages(images: { path?: string; storagePath?: string }[]) {
-    for (const image of images) {
-      if (image.path) await unlink(image.path);
-      if (image.storagePath) await this.deleteProductImage(image.storagePath);
-    }
-  }
-
-  private getSupabaseStorageConfig() {
-    const url = process.env.SUPABASE_URL?.replace(/\/+$/, "");
-    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!url && !serviceRoleKey) return null;
-    if (!url || !serviceRoleKey) {
-      throw new InternalServerErrorException("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must both be configured.");
-    }
-    return {
-      url,
-      serviceRoleKey,
-      bucket: process.env.SUPABASE_STORAGE_BUCKET || "product-images",
-    };
-  }
-
-  private async deleteProductImage(storagePath: string) {
-    const storage = this.getSupabaseStorageConfig();
-    if (!storage) {
-      throw new InternalServerErrorException("Supabase Storage configuration is required to remove the uploaded image.");
-    }
-    const [bucket, ...pathParts] = storagePath.split("/");
-    const response = await fetch(`${storage.url}/storage/v1/object/${encodeURIComponent(bucket)}`, {
-      method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${storage.serviceRoleKey}`,
-        apikey: storage.serviceRoleKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ prefixes: [pathParts.join("/")] }),
-    });
-    if (!response.ok) {
-      throw new InternalServerErrorException(
-        `Supabase Storage could not remove the product image (HTTP ${response.status}).`,
-      );
     }
   }
 

@@ -1,5 +1,6 @@
 node_modules/
 .next/
+frontend/dev-build/
 dist/
 .env
 .env.local

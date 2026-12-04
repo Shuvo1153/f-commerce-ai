@@ -119,7 +119,7 @@ export default function AiChat() {
             <span className="ai-chat-mark" aria-hidden="true">✦</span>
             <div>
               <strong>Shopping assistant</strong>
-              <small>Product picks from your store</small>
+              <small>Product and shopping help</small>
             </div>
             <button type="button" className="ai-chat-close" onClick={() => setIsOpen(false)} aria-label="Close assistant">×</button>
           </header>
@@ -169,11 +169,11 @@ export default function AiChat() {
               maxLength={500}
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="Ask about products…"
+              placeholder="Ask about shopping or products…"
             />
             <button type="submit" disabled={!input.trim() || isSending} aria-label="Send message">↑</button>
           </form>
-          <p className="ai-chat-disclaimer">Suggestions are based on the products currently in our catalog.</p>
+          <p className="ai-chat-disclaimer">Product suggestions use verified catalog details and stock.</p>
         </section>
       )}
 

@@ -3,20 +3,30 @@ import {
   ConflictException,
   Controller,
   Get,
+  Header,
   Headers,
   InternalServerErrorException,
+  Logger,
+  NotFoundException,
+  Param,
   Patch,
   Post,
   Put,
+  StreamableFile,
   UnauthorizedException,
+  UploadedFile,
+  UseInterceptors,
   Body,
 } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 import { Prisma } from "@prisma/client";
 import { createHmac, timingSafeEqual } from "crypto";
+import { readFile } from "fs/promises";
 import * as bcrypt from "bcryptjs";
 import { PrismaService } from "../prisma.service";
 import { getUserIdFromAuthorization } from "./access-token";
 import { requireAdminUser } from "./admin-access";
+import { ImageStorageService } from "../storage/image-storage.service";
 
 type AuthUser = {
   id: string;
@@ -27,7 +37,12 @@ type AuthUser = {
 
 @Controller("auth")
 export class AuthController {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(AuthController.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly imageStorage: ImageStorageService,
+  ) {}
 
   @Post("register")
   async register(@Body() body: { name?: string; email?: string; password?: string }) {
@@ -223,6 +238,7 @@ export class AuthController {
         id: true,
         name: true,
         email: true,
+        avatarUrl: true,
         phone: true,
         createdAt: true,
         addresses: {
@@ -242,6 +258,79 @@ export class AuthController {
     });
     if (!user) throw new UnauthorizedException("Your session is no longer valid. Please sign in again.");
     return { ...user, defaultAddress: user.addresses[0] || null };
+  }
+
+  @Post("me/avatar")
+  @UseInterceptors(FileInterceptor("image", {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+    fileFilter: (_request, file, callback) => {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
+        callback(new BadRequestException("Upload a JPEG, PNG, or WebP profile photo."), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  async updateAvatar(
+    @Headers("authorization") authorization: string | undefined,
+    @UploadedFile() file?: { buffer: Buffer; mimetype: string },
+  ) {
+    const userId = getUserIdFromAuthorization(authorization);
+    if (!file) throw new BadRequestException("Choose a profile photo to upload.");
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { avatarUrl: true },
+    });
+    if (!user) throw new UnauthorizedException("Your session is no longer valid. Please sign in again.");
+
+    const image = await this.imageStorage.saveImage(file, "/api/v1/auth/avatar-images", "avatars");
+    let updatedUser: { avatarUrl: string | null };
+    try {
+      updatedUser = await this.prisma.user.update({
+        where: { id: userId },
+        data: { avatarUrl: image.url },
+        select: { avatarUrl: true },
+      });
+    } catch (error) {
+      try {
+        await this.imageStorage.removeImage(image);
+      } catch (cleanupError) {
+        this.logger.error("Could not remove a profile photo after its database update failed.", cleanupError);
+      }
+      throw error;
+    }
+
+    if (user.avatarUrl && user.avatarUrl !== image.url) {
+      try {
+        await this.imageStorage.removeImageByUrl(user.avatarUrl, "/api/v1/auth/avatar-images", "avatars");
+      } catch (cleanupError) {
+        this.logger.warn(`The new profile photo was saved, but the previous photo could not be removed: ${
+          cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+        }`);
+      }
+    }
+    return updatedUser;
+  }
+
+  @Get("avatar-images/:filename")
+  @Header("Cache-Control", "public, max-age=31536000, immutable")
+  @Header("X-Content-Type-Options", "nosniff")
+  async getAvatarImage(@Param("filename") filename: string) {
+    const match = filename.match(/^([0-9a-f-]{36})\.(jpg|png|webp)$/);
+    if (!match) throw new BadRequestException("Invalid profile photo name.");
+    const contentType = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" }[match[2]];
+    try {
+      return new StreamableFile(await readFile(this.imageStorage.getLocalImagePath(filename)), {
+        type: contentType,
+        disposition: "inline",
+      });
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        throw new NotFoundException("Profile photo not found.");
+      }
+      throw error;
+    }
   }
 
   @Patch("me")
