@@ -7,7 +7,7 @@ const apiUrl = "/api/v1";
 
 type Session = {
   accessToken: string;
-  user: { id: string; name: string; email: string };
+  user: { id: string; name: string; email: string; avatarUrl?: string | null };
 };
 
 type Profile = {
@@ -193,6 +193,12 @@ export default function ProfilePage() {
         return response.json() as Promise<Profile>;
       })
       .then((data) => {
+        const updatedSession = {
+          ...currentSession,
+          user: { ...currentSession.user, avatarUrl: data.avatarUrl },
+        };
+        localStorage.setItem("fcommerce.session", JSON.stringify(updatedSession));
+        setSession(updatedSession);
         setProfile(data);
         setName(data.name);
         setPhone(data.phone || "");
@@ -260,6 +266,9 @@ export default function ProfilePage() {
         throw new Error("The server did not return your updated profile photo.");
       }
       setProfile((current) => current ? { ...current, avatarUrl } : current);
+      const updatedSession = { ...session, user: { ...session.user, avatarUrl } };
+      localStorage.setItem("fcommerce.session", JSON.stringify(updatedSession));
+      setSession(updatedSession);
       setAvatarMessage("Your profile photo has been updated.");
     } catch (requestError) {
       setAvatarError(requestError instanceof Error ? requestError.message : "Could not update your profile photo.");

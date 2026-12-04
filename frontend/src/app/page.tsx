@@ -29,7 +29,7 @@ type OrderConfirmation = {
 
 type Session = {
   accessToken: string;
-  user: { id: string; name: string; email: string };
+  user: { id: string; name: string; email: string; avatarUrl?: string | null };
 };
 
 function readCart(): Cart {
@@ -95,6 +95,24 @@ export default function Home() {
           throw new Error("Session is incomplete.");
         }
         setSession(currentSession);
+        fetch(`${apiUrl}/auth/me`, {
+          headers: { Authorization: `Bearer ${currentSession.accessToken}` },
+        })
+          .then(async (response) => {
+            if (!response.ok) throw new Error("Could not load the saved profile photo.");
+            return response.json() as Promise<{ avatarUrl: string | null }>;
+          })
+          .then((profile) => {
+            const updatedSession = {
+              ...currentSession,
+              user: { ...currentSession.user, avatarUrl: profile.avatarUrl },
+            };
+            localStorage.setItem("fcommerce.session", JSON.stringify(updatedSession));
+            setSession(updatedSession);
+          })
+          .catch((requestError: Error) => {
+            console.warn("Could not refresh the customer profile photo.", requestError);
+          });
       } catch {
         localStorage.removeItem("fcommerce.session");
       }
@@ -365,7 +383,9 @@ export default function Home() {
           <div className="header-account">
             <button className="icon-action cart-action" type="button" aria-label={`Cart with ${cartCount} items`} aria-expanded={cartOpen} onClick={() => setCartOpen(true)}><span>♧</span><b>Cart</b><i>{cartCount}</i></button>
             <a className="header-profile" href={session ? "/profile" : "/login"} aria-label={session ? "My profile" : "Sign in"} title={session ? "My profile" : "Sign in"}>
-              <span className="header-avatar">{avatarInitials}</span>
+              <span className="header-avatar">
+                {session?.user.avatarUrl ? <img src={session.user.avatarUrl} alt="" /> : avatarInitials}
+              </span>
             </a>
           </div>
         </div>
