@@ -10,10 +10,11 @@ import { OrdersController } from "./orders/orders.controller";
 import { SellerController } from "./seller/seller.controller";
 import { PaymentsController } from "./payments/payments.controller";
 import { SslcommerzService } from "./payments/sslcommerz.service";
+import { ImageStorageService } from "./storage/image-storage.service";
 
 @Module({
   controllers: [HealthController, AuthController, ProductController, CartController, AiController, OrdersController, SellerController, PaymentsController],
-  providers: [PrismaService, AiService, SslcommerzService],
+  providers: [PrismaService, AiService, SslcommerzService, ImageStorageService],
 })
 export class AppModule {}
 
