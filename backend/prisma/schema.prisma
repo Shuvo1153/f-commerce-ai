@@ -40,11 +40,18 @@ enum ProductStatus {
   ARCHIVED
 }
 
+enum BirthdayDiscountUsageStatus {
+  RESERVED
+  USED
+  RELEASED
+}
+
 model User {
   id            String       @id @default(uuid())
   name          String
   email         String       @unique
   phone         String?
+  dateOfBirth   DateTime?    @db.Date
   passwordHash  String
   avatarUrl     String?
   status        AccountStatus @default(ACTIVE)
@@ -54,6 +61,7 @@ model User {
   cart          Cart?
   wishlists     Wishlist[]
   orders        Order[]
+  birthdayDiscountUsages BirthdayDiscountUsage[]
   reviews       Review[]
   conversations Conversation[]
   createdAt     DateTime     @default(now())
@@ -234,7 +242,33 @@ model Order {
   customer              User @relation(fields: [customerId], references: [id])
   sellerOrders          SellerOrder[]
   payments              Payment[]
+  birthdayDiscountUsage BirthdayDiscountUsage?
   createdAt             DateTime @default(now())
+}
+
+model BirthdayDiscountSettings {
+  id              String   @id @default("default")
+  enabled         Boolean  @default(true)
+  percentage      Decimal  @default(10) @db.Decimal(5, 2)
+  minimumSubtotal Decimal  @default(0) @db.Decimal(12, 2)
+  updatedAt       DateTime @updatedAt
+}
+
+model BirthdayDiscountUsage {
+  id              String                      @id @default(uuid())
+  customerId      String
+  birthdayYear    Int
+  orderId         String                      @unique
+  discountPercent Decimal                     @db.Decimal(5, 2)
+  discountAmount  Decimal                     @db.Decimal(12, 2)
+  status          BirthdayDiscountUsageStatus @default(RESERVED)
+  reservedAt      DateTime                    @default(now())
+  usedAt          DateTime?
+  customer        User                        @relation(fields: [customerId], references: [id])
+  order           Order                       @relation(fields: [orderId], references: [id])
+
+  @@index([customerId, birthdayYear, status])
+  @@index([status, usedAt])
 }
 
 model SellerOrder {

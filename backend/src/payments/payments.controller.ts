@@ -23,6 +23,10 @@ export class PaymentsController {
         orderNumber: true,
         orderStatus: true,
         paymentStatus: true,
+        subtotal: true,
+        discountAmount: true,
+        totalAmount: true,
+        birthdayDiscountUsage: { select: { discountPercent: true } },
         payments: {
           orderBy: { paidAt: "desc" },
           take: 1,
@@ -36,6 +40,10 @@ export class PaymentsController {
       orderStatus: order.orderStatus,
       paymentStatus: order.paymentStatus,
       paymentMethod: order.payments[0]?.paymentMethod || "CASH_ON_DELIVERY",
+      subtotal: order.subtotal.toString(),
+      discountAmount: order.discountAmount.toString(),
+      totalAmount: order.totalAmount.toString(),
+      birthdayDiscountPercent: order.birthdayDiscountUsage?.discountPercent.toString() || "10",
     };
   }
 

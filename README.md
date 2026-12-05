@@ -37,6 +37,12 @@ Run `npm.cmd run dev` from the project root or the `frontend` folder to start bo
 
 Open `/admin/login` to sign in as an administrator, then use `/admin` to manage homepage slider sections and create additional admin accounts. Only existing admins can create additional accounts. Create as many sections as needed, select active products that have stock, and reorder sections and products without changing code. Each featured product rotates through its uploaded images every three seconds; sellers can upload up to eight images per product from the business dashboard.
 
+## Birthday special discount
+
+New customer registration requires a date of birth. Existing customers can save it once from `/profile`; only an administrator can correct it afterward. The default 10% birthday discount is applied server-side to active products at their current selling prices, including sale prices, and excludes delivery. It is valid on the birthday only, once per customer per birthday year; Feb 29 birthdays are observed on Feb 28 in non-leap years. Admins can enable or disable the offer, change the percentage and minimum subtotal, view upcoming birthdays and redemption history, and correct customer dates from `/admin`.
+
+The backend uses `BIRTHDAY_TIME_ZONE` for birthday and future-date checks (default `Asia/Dhaka` in `.env.example`). Set it to the store’s IANA timezone if the server operates in another timezone. Apply the new database migration with `npm.cmd run db:migrate` for local development or `npm.cmd run db:deploy` for deployment.
+
 ## Product review and New Arrivals
 
 Seller-submitted products start in **Pending review** and stay hidden from customers until an admin approves them from `/admin`. Rejected listings remain hidden and can be reviewed again by an admin. Sellers can manage stock and images while a product is pending, but cannot publish or hide a listing before approval. Existing active and inactive listings are preserved as approved by the database migration.

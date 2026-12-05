@@ -40,6 +40,27 @@ type ProductForReview = {
 
 type AdminData = { sections: FeaturedSection[]; products: AdminProduct[] };
 type Session = { accessToken: string; user: { id: string } };
+type BirthdayCustomer = { id: string; name: string; email: string; dateOfBirth: string | null };
+type BirthdayUsage = {
+  id: string;
+  birthdayYear: number;
+  discountPercent: string | number;
+  discountAmount: string | number;
+  status: string;
+  reservedAt: string;
+  usedAt: string | null;
+  customer: { name: string; email: string };
+  order: { orderNumber: string };
+};
+type BirthdayAdminData = {
+  settings: { enabled: boolean; percentage: string | number; minimumSubtotal: string | number };
+  timeZone: string;
+  currentDate: string;
+  totalDiscountsGiven: number;
+  totalDiscountAmount: string;
+  upcomingBirthdays: (BirthdayCustomer & { dateOfBirth: string; daysUntil: number })[];
+  usageHistory: BirthdayUsage[];
+};
 
 function moveItem<T>(items: T[], from: number, to: number) {
   const result = [...items];
@@ -57,6 +78,13 @@ export default function AdminDashboardPage() {
   const [token, setToken] = useState("");
   const [data, setData] = useState<AdminData | null>(null);
   const [reviewProducts, setReviewProducts] = useState<ProductForReview[]>([]);
+  const [birthdayData, setBirthdayData] = useState<BirthdayAdminData | null>(null);
+  const [birthdayEnabled, setBirthdayEnabled] = useState(true);
+  const [birthdayPercentage, setBirthdayPercentage] = useState("10");
+  const [birthdayMinimumSubtotal, setBirthdayMinimumSubtotal] = useState("0");
+  const [birthdayCustomerSearch, setBirthdayCustomerSearch] = useState("");
+  const [birthdaySearchResults, setBirthdaySearchResults] = useState<BirthdayCustomer[]>([]);
+  const [birthdayDateEdits, setBirthdayDateEdits] = useState<Record<string, string>>({});
   const [sectionTitle, setSectionTitle] = useState("");
   const [adminAccount, setAdminAccount] = useState({ name: "", email: "", password: "" });
   const [editedTitles, setEditedTitles] = useState<Record<string, string>>({});
@@ -68,18 +96,25 @@ export default function AdminDashboardPage() {
 
   async function loadAdminData(accessToken: string) {
     const headers = { Authorization: `Bearer ${accessToken}` };
-    const [featuredResponse, reviewResponse] = await Promise.all([
+    const [featuredResponse, reviewResponse, birthdayResponse] = await Promise.all([
       fetch(`${apiUrl}/featured/admin`, { headers, cache: "no-store" }),
       fetch(`${apiUrl}/products/admin/review`, { headers, cache: "no-store" }),
+      fetch(`${apiUrl}/birthday-discounts/admin`, { headers, cache: "no-store" }),
     ]);
     if (!featuredResponse.ok) throw new Error(await responseError(featuredResponse));
     if (!reviewResponse.ok) throw new Error(await responseError(reviewResponse));
-    const [result, products] = await Promise.all([
+    if (!birthdayResponse.ok) throw new Error(await responseError(birthdayResponse));
+    const [result, products, birthday] = await Promise.all([
       featuredResponse.json() as Promise<AdminData>,
       reviewResponse.json() as Promise<ProductForReview[]>,
+      birthdayResponse.json() as Promise<BirthdayAdminData>,
     ]);
     setData(result);
     setReviewProducts(products);
+    setBirthdayData(birthday);
+    setBirthdayEnabled(birthday.settings.enabled);
+    setBirthdayPercentage(String(birthday.settings.percentage));
+    setBirthdayMinimumSubtotal(String(birthday.settings.minimumSubtotal));
     setEditedTitles(Object.fromEntries(result.sections.map((section) => [section.id, section.title])));
   }
 
@@ -156,6 +191,43 @@ export default function AdminDashboardPage() {
     }, "Admin account created. They can sign in at /admin/login.");
   }
 
+  async function saveBirthdaySettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await finishMutation("birthday-settings", () => request("/birthday-discounts/admin/settings", "PATCH", {
+      enabled: birthdayEnabled,
+      percentage: Number(birthdayPercentage),
+      minimumSubtotal: Number(birthdayMinimumSubtotal),
+    }), "Birthday discount settings saved.");
+  }
+
+  async function searchBirthdayCustomers(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    try {
+      const response = await fetch(`${apiUrl}/birthday-discounts/admin/customers?q=${encodeURIComponent(birthdayCustomerSearch)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const customers = await response.json() as BirthdayCustomer[];
+      setBirthdaySearchResults(customers);
+      setBirthdayDateEdits(Object.fromEntries(customers.map((customer) => [customer.id, customer.dateOfBirth || ""])));
+      if (customers.length === 0) setNotice("No matching customer accounts were found.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not search customer accounts.");
+    }
+  }
+
+  async function correctBirthdayDate(customer: BirthdayCustomer) {
+    const dateOfBirth = birthdayDateEdits[customer.id];
+    if (!dateOfBirth) return;
+    await finishMutation(`birthday-customer-${customer.id}`, async () => {
+      await request(`/birthday-discounts/admin/customers/${customer.id}/date-of-birth`, "PATCH", { dateOfBirth });
+      setBirthdaySearchResults((current) => current.map((item) =>
+        item.id === customer.id ? { ...item, dateOfBirth } : item));
+    }, `Date of birth corrected for ${customer.name}.`);
+  }
+
   function updateProductOrder(section: FeaturedSection, productIds: string[]) {
     void finishMutation(`products-${section.id}`, () =>
       request(`/featured/admin/sections/${section.id}/products`, "PUT", { productIds }));
@@ -192,6 +264,58 @@ export default function AdminDashboardPage() {
         </div>
         {error && <div className="profile-alert" role="alert">{error} <Link href="/admin/login">Admin sign in</Link></div>}
         {notice && <p className="profile-success admin-notice" role="status">{notice}</p>}
+
+        <section className="admin-panel">
+          <div className="admin-panel-heading"><div><h2>Birthday special discount</h2><p>Manage the birthday offer, upcoming birthdays, and redemption history.</p></div></div>
+          {birthdayData && (
+            <>
+              <div className="birthday-admin-metrics">
+                <div><span>Total discounts given</span><strong>{birthdayData.totalDiscountsGiven}</strong></div>
+                <div><span>Total discount amount</span><strong>{formatPrice(birthdayData.totalDiscountAmount)}</strong></div>
+                <div><span>Birthday timezone</span><strong>{birthdayData.timeZone}</strong></div>
+              </div>
+              <form className="birthday-admin-settings" onSubmit={saveBirthdaySettings}>
+                <label className="birthday-admin-toggle"><input type="checkbox" checked={birthdayEnabled} onChange={(event) => setBirthdayEnabled(event.target.checked)} /> Enable birthday discount</label>
+                <label>Discount percentage<input type="number" min="0.01" max="100" step="0.01" value={birthdayPercentage} onChange={(event) => setBirthdayPercentage(event.target.value)} required /></label>
+                <label>Minimum order subtotal<input type="number" min="0" max="10000000" step="0.01" value={birthdayMinimumSubtotal} onChange={(event) => setBirthdayMinimumSubtotal(event.target.value)} required /><small>Set to 0 for no minimum.</small></label>
+                <p>Applies to active products at current selling prices, including sale prices. Delivery is excluded. Each customer can redeem once per birthday year; Feb 29 birthdays are observed on Feb 28 in non-leap years.</p>
+                <button type="submit" className="profile-save" disabled={saving === "birthday-settings"}>{saving === "birthday-settings" ? "Saving…" : "Save birthday settings"}</button>
+              </form>
+              <div className="birthday-admin-columns">
+                <div className="birthday-admin-list">
+                  <h3>Upcoming birthdays · next 30 days</h3>
+                  {birthdayData.upcomingBirthdays.length === 0 ? <p className="admin-empty-section">No upcoming birthdays in the next 30 days.</p> : (
+                    <ul>{birthdayData.upcomingBirthdays.map((customer) => (
+                      <li key={customer.id}><strong>{customer.name}</strong><span>{customer.email}</span><small>{customer.dateOfBirth} · {customer.daysUntil === 0 ? "Today" : `In ${customer.daysUntil} day${customer.daysUntil === 1 ? "" : "s"}`}</small></li>
+                    ))}</ul>
+                  )}
+                </div>
+                <div className="birthday-admin-list">
+                  <h3>Recent discount records</h3>
+                  {birthdayData.usageHistory.length === 0 ? <p className="admin-empty-section">No birthday discount records yet.</p> : (
+                    <ul>{birthdayData.usageHistory.map((usage) => (
+                      <li key={usage.id}><strong>{usage.customer.name} · {usage.order.orderNumber}</strong><span>{formatPrice(usage.discountAmount)} · {usage.discountPercent}% · {usage.status}</span><small>{usage.status === "USED" && usage.usedAt ? `Used ${new Date(usage.usedAt).toLocaleString()}` : `Reserved ${new Date(usage.reservedAt).toLocaleString()}`}</small></li>
+                    ))}</ul>
+                  )}
+                </div>
+              </div>
+              <div className="birthday-admin-correction">
+                <h3>Correct a customer’s date of birth</h3>
+                <form className="birthday-customer-search" onSubmit={searchBirthdayCustomers}>
+                  <input aria-label="Search customers by name or email" value={birthdayCustomerSearch} onChange={(event) => setBirthdayCustomerSearch(event.target.value)} minLength={2} placeholder="Search by name or email" required />
+                  <button type="submit" className="business-stock-toggle">Search</button>
+                </form>
+                {birthdaySearchResults.length > 0 && <ul className="birthday-customer-results">{birthdaySearchResults.map((customer) => (
+                  <li key={customer.id}>
+                    <span><strong>{customer.name}</strong><small>{customer.email}</small></span>
+                    <input type="date" aria-label={`Date of birth for ${customer.name}`} value={birthdayDateEdits[customer.id] ?? customer.dateOfBirth ?? ""} max={birthdayData.currentDate} onChange={(event) => setBirthdayDateEdits({ ...birthdayDateEdits, [customer.id]: event.target.value })} required />
+                    <button type="button" className="business-stock-toggle" disabled={Boolean(saving) || !birthdayDateEdits[customer.id]} onClick={() => void correctBirthdayDate(customer)}>Save correction</button>
+                  </li>
+                ))}</ul>}
+              </div>
+            </>
+          )}
+        </section>
 
         <section className="admin-panel">
           <div className="admin-panel-heading">

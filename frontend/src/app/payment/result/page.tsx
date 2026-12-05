@@ -7,7 +7,15 @@ type PaymentStatus = {
   orderStatus: string;
   paymentStatus: string;
   paymentMethod: string;
+  subtotal: string;
+  discountAmount: string;
+  totalAmount: string;
+  birthdayDiscountPercent: string;
 };
+
+function formatPrice(value: string) {
+  return `৳${Number(value).toLocaleString("en-BD", { maximumFractionDigits: 2 })}`;
+}
 
 export default function PaymentResultPage() {
   const [payment, setPayment] = useState<PaymentStatus | null>(null);
@@ -95,6 +103,9 @@ export default function PaymentResultPage() {
           <div className="payment-result-details">
             <span>Order <strong>{payment.orderNumber}</strong></span>
             <span>Payment <strong>{payment.paymentStatus}</strong></span>
+            <span>Original subtotal <strong>{formatPrice(payment.subtotal)}</strong></span>
+            {Number(payment.discountAmount) > 0 && <span>Birthday Special Discount - {payment.birthdayDiscountPercent}% <strong>−{formatPrice(payment.discountAmount)}</strong></span>}
+            <span>Final total <strong>{formatPrice(payment.totalAmount)}</strong></span>
           </div>
         )}
         <div className="payment-result-actions">

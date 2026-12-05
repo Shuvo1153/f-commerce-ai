@@ -27,6 +27,7 @@ import { PrismaService } from "../prisma.service";
 import { getUserIdFromAuthorization } from "./access-token";
 import { requireAdminUser } from "./admin-access";
 import { ImageStorageService } from "../storage/image-storage.service";
+import { BirthdayDiscountService } from "../birthday/birthday-discount.service";
 
 type AuthUser = {
   id: string;
@@ -42,13 +43,15 @@ export class AuthController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly imageStorage: ImageStorageService,
+    private readonly birthdayDiscount: BirthdayDiscountService,
   ) {}
 
   @Post("register")
-  async register(@Body() body: { name?: string; email?: string; password?: string }) {
+  async register(@Body() body: { name?: string; email?: string; password?: string; dateOfBirth?: string }) {
     const name = body.name?.trim();
     const email = body.email?.trim().toLowerCase();
     const password = body.password;
+    const dateOfBirth = this.birthdayDiscount.parseDateOfBirth(body.dateOfBirth);
 
     if (!name || !email || !password) {
       throw new BadRequestException("Name, email, and password are required.");
@@ -66,6 +69,7 @@ export class AuthController {
         data: {
           name,
           email,
+          dateOfBirth,
           passwordHash,
           roles: { create: { role: "CUSTOMER" } },
         },
@@ -240,6 +244,7 @@ export class AuthController {
         email: true,
         avatarUrl: true,
         phone: true,
+        dateOfBirth: true,
         createdAt: true,
         addresses: {
           where: { isDefault: true },
@@ -257,7 +262,20 @@ export class AuthController {
       },
     });
     if (!user) throw new UnauthorizedException("Your session is no longer valid. Please sign in again.");
-    return { ...user, defaultAddress: user.addresses[0] || null };
+    return {
+      ...user,
+      defaultAddress: user.addresses[0] || null,
+      birthdayDiscount: await this.birthdayDiscount.getCustomerStatus(userId),
+    };
+  }
+
+  @Patch("me/date-of-birth")
+  async setDateOfBirth(
+    @Headers("authorization") authorization: string | undefined,
+    @Body() body: { dateOfBirth?: unknown },
+  ) {
+    const userId = getUserIdFromAuthorization(authorization);
+    return this.birthdayDiscount.updateCustomerDateOfBirth(userId, body?.dateOfBirth);
   }
 
   @Post("me/avatar")

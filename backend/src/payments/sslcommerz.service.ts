@@ -5,7 +5,7 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from "@nestjs/common";
-import { Prisma } from "@prisma/client";
+import { BirthdayDiscountUsageStatus, Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma.service";
 import { releaseReservedStock } from "../orders/inventory";
 
@@ -187,6 +187,10 @@ export class SslcommerzService {
         where: { id: payment.orderId },
         data: { paymentStatus: "PAID" },
       });
+      await transaction.birthdayDiscountUsage.updateMany({
+        where: { orderId: payment.orderId, status: BirthdayDiscountUsageStatus.RESERVED },
+        data: { status: BirthdayDiscountUsageStatus.USED, usedAt: new Date() },
+      });
     });
 
     return payment.order.orderNumber;
@@ -198,7 +202,13 @@ export class SslcommerzService {
     }
     const payment = await this.prisma.payment.findUnique({
       where: { transactionId: callback.tran_id },
-      select: { id: true, orderId: true, paymentMethod: true, paymentStatus: true, order: { select: { orderNumber: true } } },
+      select: {
+        id: true,
+        orderId: true,
+        paymentMethod: true,
+        paymentStatus: true,
+        order: { select: { orderNumber: true, subtotal: true } },
+      },
     });
     if (!payment || payment.paymentMethod !== "SSLCOMMERZ") {
       throw new NotFoundException("Payment transaction not found.");
@@ -212,11 +222,20 @@ export class SslcommerzService {
       if (updated.count === 0) return;
       await transaction.order.update({
         where: { id: payment.orderId },
-        data: { paymentStatus: status, orderStatus: "CANCELLED" },
+        data: {
+          paymentStatus: status,
+          orderStatus: "CANCELLED",
+          discountAmount: new Prisma.Decimal(0),
+          totalAmount: payment.order.subtotal,
+        },
       });
       await transaction.sellerOrder.updateMany({
         where: { orderId: payment.orderId, status: "PENDING" },
         data: { status: "CANCELLED" },
+      });
+      await transaction.birthdayDiscountUsage.updateMany({
+        where: { orderId: payment.orderId, status: BirthdayDiscountUsageStatus.RESERVED },
+        data: { status: BirthdayDiscountUsageStatus.RELEASED },
       });
       await releaseReservedStock(transaction, payment.orderId);
     });

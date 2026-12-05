@@ -20,6 +20,8 @@ export default function AuthForm({ mode }: AuthFormProps) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [dateOfBirth, setDateOfBirth] = useState("");
+  const [birthdayDateMaximum, setBirthdayDateMaximum] = useState("");
   const [setupKey, setSetupKey] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -47,14 +49,38 @@ export default function AuthForm({ mode }: AuthFormProps) {
     return () => { active = false; };
   }, [isAdminSetup]);
 
+  useEffect(() => {
+    if (!isSignup) return;
+    let active = true;
+    fetch(`${apiUrl}/birthday-discounts/date-policy`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load the server's birthday date.");
+        return response.json() as Promise<{ currentDate: string }>;
+      })
+      .then((policy) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(policy.currentDate)) {
+          throw new Error("The birthday date policy is invalid.");
+        }
+        if (active) setBirthdayDateMaximum(policy.currentDate);
+      })
+      .catch(() => {
+        if (active) setError("Birthday date limits could not be loaded. Refresh the page before creating your account.");
+      });
+    return () => { active = false; };
+  }, [isSignup]);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (isSignup && !birthdayDateMaximum) {
+      setError("Birthday date limits could not be loaded. Refresh the page before creating your account.");
+      return;
+    }
     setError("");
     setSubmitting(true);
     try {
       const endpoint = isSignup ? "register" : isAdminSetup ? "admins/bootstrap" : "login";
       const body = isSignup
-        ? { name, email, password }
+        ? { name, email, password, dateOfBirth }
         : isAdminSetup
           ? { name, email, password, setupKey }
           : { email, password };
@@ -107,6 +133,7 @@ export default function AuthForm({ mode }: AuthFormProps) {
             {(!isAdminSetup || bootstrapEnabled) && <form className="auth-form" onSubmit={submit}>
               {isAdminSetup && <label>Setup key<input autoComplete="off" type="password" value={setupKey} onChange={(event) => setSetupKey(event.target.value)} placeholder="Enter the backend setup key" maxLength={256} required /><small>Copy the ADMIN_BOOTSTRAP_KEY value from the project .env file. Keep it private.</small></label>}
               {(isSignup || isAdminSetup) && <label>Full name<input autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Enter your name" required minLength={2} maxLength={100} /></label>}
+              {isSignup && <label>Date of birth<input type="date" autoComplete="bday" value={dateOfBirth} max={birthdayDateMaximum || undefined} onChange={(event) => setDateOfBirth(event.target.value)} required /><small>Your birthday is private and is used only to check birthday discount eligibility.</small></label>}
               <label>Email address<input autoComplete="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" required /></label>
               <label>Password
                 <span className="auth-password-field">

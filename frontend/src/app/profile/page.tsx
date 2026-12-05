@@ -10,12 +10,24 @@ type Session = {
   user: { id: string; name: string; email: string; avatarUrl?: string | null };
 };
 
+type BirthdayDiscount = {
+  enabled: boolean;
+  available: boolean;
+  birthdayToday: boolean;
+  percentage: string;
+  minimumSubtotal: string;
+  currentDate: string;
+  status: string;
+};
+
 type Profile = {
   id: string;
   name: string;
   email: string;
   avatarUrl: string | null;
   phone: string | null;
+  dateOfBirth: string | null;
+  birthdayDiscount: BirthdayDiscount;
   createdAt: string;
   defaultAddress: {
     fullName: string;
@@ -49,7 +61,10 @@ type PurchaseOrder = {
   orderNumber: string;
   orderStatus: string;
   paymentStatus: string;
+  subtotal: string;
+  discountAmount: string;
   totalAmount: string;
+  birthdayDiscountUsage: { discountPercent: string | number } | null;
   createdAt: string;
   payments: { paymentMethod: string; paymentStatus: string }[];
   sellerOrders: {
@@ -103,12 +118,15 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const [dateOfBirth, setDateOfBirth] = useState("");
   const [address, setAddress] = useState<AddressForm>(emptyAddress);
   const [loading, setLoading] = useState(true);
   const [profileSaving, setProfileSaving] = useState(false);
   const [avatarSaving, setAvatarSaving] = useState(false);
   const [addressSaving, setAddressSaving] = useState(false);
   const [profileMessage, setProfileMessage] = useState("");
+  const [birthdaySaving, setBirthdaySaving] = useState(false);
+  const [birthdayMessage, setBirthdayMessage] = useState("");
   const [avatarMessage, setAvatarMessage] = useState("");
   const [avatarError, setAvatarError] = useState("");
   const [addressMessage, setAddressMessage] = useState("");
@@ -202,6 +220,7 @@ export default function ProfilePage() {
         setProfile(data);
         setName(data.name);
         setPhone(data.phone || "");
+        setDateOfBirth(data.dateOfBirth?.slice(0, 10) || "");
         setAddress(data.defaultAddress ? { ...data.defaultAddress } : { ...emptyAddress, fullName: data.name, phone: data.phone || "" });
         setBusinessForm((current) => ({
           ...current,
@@ -333,6 +352,34 @@ export default function ProfilePage() {
     }
   }
 
+  async function saveBirthdayDate(event: FormEvent) {
+    event.preventDefault();
+    if (!session) return;
+    setBirthdaySaving(true);
+    setBirthdayMessage("");
+    setError("");
+    try {
+      const response = await fetch(`${apiUrl}/auth/me/date-of-birth`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.accessToken}` },
+        body: JSON.stringify({ dateOfBirth }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const updated = await response.json() as { dateOfBirth: string; birthdayDiscount: BirthdayDiscount };
+      setProfile((current) => current ? {
+        ...current,
+        dateOfBirth: updated.dateOfBirth,
+        birthdayDiscount: updated.birthdayDiscount,
+      } : current);
+      setDateOfBirth(updated.dateOfBirth.slice(0, 10));
+      setBirthdayMessage("Your date of birth has been saved and locked.");
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "Could not save your date of birth.");
+    } finally {
+      setBirthdaySaving(false);
+    }
+  }
+
   async function createBusinessProfile(event: FormEvent) {
     event.preventDefault();
     if (!session) return;
@@ -415,6 +462,8 @@ export default function ProfilePage() {
             <h2>{profile.name}</h2>
             <p>{profile.email}</p>
             <span className="profile-status"><i /> Customer account</span>
+            {profile.birthdayDiscount.available && <span className="birthday-discount-badge">Birthday Discount · {profile.birthdayDiscount.percentage}% OFF</span>}
+            {profile.birthdayDiscount.birthdayToday && profile.birthdayDiscount.enabled && profile.birthdayDiscount.status === "USED" && <span className="birthday-discount-badge">Birthday discount used this year</span>}
             <div className="profile-summary-line" />
             <div className="profile-summary-note"><span>◇</span><div><strong>Your information, your way</strong><small>Keep your details up to date for a smoother checkout.</small></div></div>
             <button className="business-dashboard-link" type="button" onClick={openPurchaseHistory}><span aria-hidden="true">▤</span> Purchase history</button>
@@ -474,7 +523,11 @@ export default function ProfilePage() {
                           <span>{order.payments[0]?.paymentMethod === "SSLCOMMERZ"
                             ? `SSLCommerz · ${order.paymentStatus}`
                             : `Cash on delivery · ${order.paymentStatus}`}</span>
-                          <strong>Total {formatPrice(order.totalAmount)}</strong>
+                          <div className="birthday-order-totals">
+                            <span>Original subtotal <strong>{formatPrice(order.subtotal)}</strong></span>
+                            {Number(order.discountAmount) > 0 && <span>Birthday Special Discount - {order.birthdayDiscountUsage?.discountPercent || "10"}% <strong>−{formatPrice(order.discountAmount)}</strong></span>}
+                            <span>Final total <strong>{formatPrice(order.totalAmount)}</strong></span>
+                          </div>
                         </div>
                       </article>
                     ))}
@@ -492,6 +545,22 @@ export default function ProfilePage() {
                 <label className="profile-field-wide">Phone number<input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+880 1XXX-XXXXXX" autoComplete="tel" /></label>
                 <div className="profile-form-footer">{profileMessage && <span className="profile-success">{profileMessage}</span>}<button className="profile-save" disabled={profileSaving}>{profileSaving ? "Saving…" : "Save changes"}</button></div>
               </form>
+            </section>
+
+            <section className="profile-card">
+              <div className="profile-card-heading"><div><h2>Birthday special</h2><p>Your date of birth stays private and is used only for birthday discount eligibility.</p></div><span className="profile-card-icon">BDAY</span></div>
+              {profile.dateOfBirth ? (
+                <div className="birthday-date-saved" role="status">
+                  <strong>Date of birth saved</strong>
+                  <span>This detail is locked. Contact support if it needs an authorized correction.</span>
+                  {profile.birthdayDiscount.birthdayToday && profile.birthdayDiscount.enabled && <span className="birthday-discount-message">Happy Birthday! {profile.birthdayDiscount.available ? `Enjoy ${profile.birthdayDiscount.percentage}% OFF on your special day!` : profile.birthdayDiscount.status === "USED" ? "Your birthday discount has already been used this year." : "Your birthday discount is reserved for a pending payment."}</span>}
+                </div>
+              ) : (
+                <form className="profile-form" onSubmit={saveBirthdayDate}>
+                  <label>Date of birth<input type="date" autoComplete="bday" value={dateOfBirth} max={profile.birthdayDiscount.currentDate} onChange={(event) => setDateOfBirth(event.target.value)} required /><small>You can save this once. Only authorized administrators can correct it afterward.</small></label>
+                  <div className="profile-form-footer">{birthdayMessage && <span className="profile-success">{birthdayMessage}</span>}<button className="profile-save" disabled={birthdaySaving}>{birthdaySaving ? "Saving…" : "Save date of birth"}</button></div>
+                </form>
+              )}
             </section>
 
             <section className="profile-card">

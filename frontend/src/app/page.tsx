@@ -27,7 +27,20 @@ type SavedAddress = ShippingAddress & { id: string };
 
 type OrderConfirmation = {
   orderNumber: string;
+  subtotal: string;
+  discountAmount: string;
   totalAmount: string;
+  discountPercent: string;
+};
+
+type BirthdayDiscount = {
+  enabled: boolean;
+  available: boolean;
+  birthdayToday: boolean;
+  percentage: string;
+  minimumSubtotal: string;
+  currentDate: string;
+  status: string;
 };
 
 type Session = {
@@ -64,6 +77,7 @@ function isAiSearchResponse(value: unknown): value is { productIds: string[]; so
 export default function Home() {
   const router = useRouter();
   const [session, setSession] = useState<Session | null>(null);
+  const [birthdayDiscount, setBirthdayDiscount] = useState<BirthdayDiscount | null>(null);
   const [products, setProducts] = useState<CatalogProduct[]>([]);
   const [featuredSections, setFeaturedSections] = useState<FeaturedSection[]>([]);
   const [loading, setLoading] = useState(true);
@@ -110,7 +124,7 @@ export default function Home() {
         })
           .then(async (response) => {
             if (!response.ok) throw new Error("Could not load the saved profile photo.");
-            return response.json() as Promise<{ avatarUrl: string | null }>;
+            return response.json() as Promise<{ avatarUrl: string | null; birthdayDiscount: BirthdayDiscount }>;
           })
           .then((profile) => {
             const updatedSession = {
@@ -119,6 +133,7 @@ export default function Home() {
             };
             localStorage.setItem("fcommerce.session", JSON.stringify(updatedSession));
             setSession(updatedSession);
+            setBirthdayDiscount(profile.birthdayDiscount);
           })
           .catch((requestError: Error) => {
             console.warn("Could not refresh the customer profile photo.", requestError);
@@ -210,11 +225,17 @@ export default function Home() {
     quantity,
     product: products.find((item) => item.id === id),
   }));
-  const cartTotal = cartProducts.reduce(
+  const cartTotalCents = cartProducts.reduce(
     (total, { product, quantity }) =>
-      total + (product ? Number(product.discountPrice || product.price) * quantity : 0),
+      total + (product ? Math.round(Number(product.discountPrice || product.price) * 100) * quantity : 0),
     0,
   );
+  const cartTotal = cartTotalCents / 100;
+  const birthdayDiscountBasisPoints = Math.round(Number(birthdayDiscount?.percentage || 0) * 100);
+  const birthdayDiscountAmount = birthdayDiscount?.available &&
+    cartTotal >= Number(birthdayDiscount.minimumSubtotal)
+    ? Math.floor((cartTotalCents * birthdayDiscountBasisPoints + 5000) / 10000) / 100
+    : 0;
   const cartHasUnavailableItems = cartProducts.some(({ product }) => !product || !product.inStock);
 
   async function submitSearch(event: FormEvent) {
@@ -314,11 +335,13 @@ export default function Home() {
         message?: string | string[];
         phone?: string | null;
         defaultAddress?: SavedAddress | null;
+        birthdayDiscount?: BirthdayDiscount;
       };
       if (!response.ok) {
         throw new Error(Array.isArray(profile.message) ? profile.message.join(" ") : profile.message || "Couldn't load your saved delivery address.");
       }
       setDefaultAddress(profile.defaultAddress || null);
+      setBirthdayDiscount(profile.birthdayDiscount || null);
       setDeliveryChoice(profile.defaultAddress ? "default" : "new");
       setShippingAddress((address) => ({
         ...address,
@@ -364,6 +387,9 @@ export default function Home() {
       const result = await response.json() as {
         message?: string | string[];
         orderNumber?: string;
+        subtotal?: string;
+        discountAmount?: string;
+        birthdayDiscountPercent?: string;
         totalAmount?: string;
         paymentMethod?: "CASH_ON_DELIVERY" | "SSLCOMMERZ";
         gatewayUrl?: string;
@@ -383,8 +409,18 @@ export default function Home() {
       }
       setOrderConfirmation({
         orderNumber: result.orderNumber,
+        subtotal: result.subtotal || result.totalAmount,
+        discountAmount: result.discountAmount || "0",
         totalAmount: result.totalAmount,
+        discountPercent: result.birthdayDiscountPercent || birthdayDiscount?.percentage || "10",
       });
+      if (Number(result.discountAmount || 0) > 0) {
+        setBirthdayDiscount((current) => current ? {
+          ...current,
+          available: false,
+          status: paymentMethod === "CASH_ON_DELIVERY" ? "USED" : "RESERVED",
+        } : current);
+      }
       setCart({});
       localStorage.removeItem("fcommerce.cart");
     } catch (requestError) {
@@ -401,9 +437,10 @@ export default function Home() {
   }
 
   const avatarInitials = session?.user.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("") || "F";
+  const payablePreview = cartTotal - birthdayDiscountAmount;
   const checkoutSubmitLabel = checkoutSubmitting
     ? paymentMethod === "SSLCOMMERZ" ? "Connecting to SSLCommerz…" : "Placing order…"
-    : paymentMethod === "SSLCOMMERZ" ? `Continue to online payment · ${formatPrice(cartTotal)}` : `Place order · ${formatPrice(cartTotal)}`;
+    : paymentMethod === "SSLCOMMERZ" ? `Continue to online payment · ${formatPrice(payablePreview)}` : `Place order · ${formatPrice(payablePreview)}`;
 
   return (
     <main>
@@ -446,7 +483,13 @@ export default function Home() {
               <div className="order-confirmation" role="status">
                 <span className="order-confirmation-icon">✓</span>
                 <h3>Order placed</h3>
-                <p>Order <strong>{orderConfirmation.orderNumber}</strong> is confirmed. Pay {formatPrice(orderConfirmation.totalAmount)} when it arrives.</p>
+                <p>Order <strong>{orderConfirmation.orderNumber}</strong> is confirmed.</p>
+                <div className="birthday-order-totals">
+                  <span>Original subtotal <strong>{formatPrice(orderConfirmation.subtotal)}</strong></span>
+                  {Number(orderConfirmation.discountAmount) > 0 && <span>Birthday Special Discount - {orderConfirmation.discountPercent}% <strong>−{formatPrice(orderConfirmation.discountAmount)}</strong></span>}
+                  <span>Final total <strong>{formatPrice(orderConfirmation.totalAmount)}</strong></span>
+                </div>
+                <p>Pay {formatPrice(orderConfirmation.totalAmount)} when it arrives.</p>
                 <span className="cod-label">CASH ON DELIVERY</span>
                 <button className="checkout-submit" type="button" onClick={closeOrderConfirmation}>Continue shopping</button>
               </div>
@@ -455,6 +498,25 @@ export default function Home() {
                 <button className="checkout-back" type="button" onClick={() => setCheckoutOpen(false)}>← Back to cart</button>
                 <h3>Delivery details</h3>
                 <p className="checkout-payment-note">Choose how to pay · Subtotal {formatPrice(cartTotal)}</p>
+                {birthdayDiscount?.birthdayToday && birthdayDiscount.enabled && (
+                  <div className="birthday-discount-message" role="status">
+                    <strong>Happy Birthday!</strong> {birthdayDiscount.available
+                      ? `Enjoy ${birthdayDiscount.percentage}% OFF on your special day.`
+                      : birthdayDiscount.status === "USED"
+                        ? "Your birthday discount has already been used this year."
+                        : "Your birthday discount is reserved for a pending payment."}
+                    {birthdayDiscount.available && (birthdayDiscountAmount > 0
+                      ? <span>Birthday Special Discount: −{formatPrice(birthdayDiscountAmount)}</span>
+                      : <small>Add {formatPrice(Math.max(0, Number(birthdayDiscount.minimumSubtotal) - cartTotal))} to your subtotal to unlock it.</small>)}
+                  </div>
+                )}
+                {birthdayDiscountAmount > 0 && (
+                  <div className="birthday-order-totals">
+                    <span>Original subtotal <strong>{formatPrice(cartTotal)}</strong></span>
+                    <span>Birthday Special Discount - {birthdayDiscount?.percentage}% <strong>−{formatPrice(birthdayDiscountAmount)}</strong></span>
+                    <span>Final total <strong>{formatPrice(cartTotal - birthdayDiscountAmount)}</strong></span>
+                  </div>
+                )}
                 <fieldset className="delivery-choice payment-choice">
                   <legend>Payment method</legend>
                   <label className="delivery-choice-option">
@@ -543,7 +605,21 @@ export default function Home() {
                     );
                   })}
                 </ul>
+                {birthdayDiscount?.birthdayToday && birthdayDiscount.enabled && (
+                  <div className="birthday-discount-message" role="status">
+                    <strong>Happy Birthday!</strong> {birthdayDiscount.available
+                      ? `Your ${birthdayDiscount.percentage}% birthday discount is available.`
+                      : birthdayDiscount.status === "USED"
+                        ? "Your birthday discount has already been used this year."
+                        : "Your birthday discount is reserved for a pending payment."}
+                    {birthdayDiscount.available && birthdayDiscountAmount === 0 && <small>Add {formatPrice(Math.max(0, Number(birthdayDiscount.minimumSubtotal) - cartTotal))} to your subtotal to unlock it.</small>}
+                  </div>
+                )}
                 <div className="cart-total"><span>Subtotal</span><strong>{formatPrice(cartTotal)}</strong></div>
+                {birthdayDiscountAmount > 0 && <>
+                  <div className="cart-total birthday-discount-row"><span>Birthday Special Discount - {birthdayDiscount?.percentage}%</span><strong>−{formatPrice(birthdayDiscountAmount)}</strong></div>
+                  <div className="cart-total"><span>Final total</span><strong>{formatPrice(cartTotal - birthdayDiscountAmount)}</strong></div>
+                </>}
                 <div className="cart-payment-method"><span>Payment method</span><strong>Cash on delivery</strong></div>
                 <button className="checkout-submit" type="button" onClick={startCheckout} disabled={cartHasUnavailableItems}>Proceed to checkout</button>
               </>
@@ -560,6 +636,7 @@ export default function Home() {
                 <span className="hero-kicker"><span /> YOUR NEW FAVORITE MARKETPLACE</span>
                 <h1>Good finds.<br /><span>Better everyday.</span></h1>
                 <p>Discover carefully chosen products from trusted sellers, all in one place.</p>
+                {birthdayDiscount?.birthdayToday && birthdayDiscount.enabled && <div className="birthday-discount-message birthday-home-greeting" role="status"><strong>Happy Birthday!</strong> {birthdayDiscount.available ? `Enjoy ${birthdayDiscount.percentage}% OFF on your special day!` : birthdayDiscount.status === "USED" ? "Your birthday discount has already been used this year." : "Your birthday discount is reserved for a pending payment."}</div>}
                 <a className="hero-button" href="#products">Explore products <span>↗</span></a>
                 <div className="hero-proof"><span className="proof-avatars">✓</span><span><strong>Easy, reliable shopping</strong><small>From discovery to delivery</small></span></div>
               </div>

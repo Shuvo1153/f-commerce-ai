@@ -1004,6 +1004,68 @@ button { cursor: pointer; }
 :root[data-theme="dark"] .spinner { border-color: #3a4a40; border-top-color: #68bd8b; }
 :root[data-theme="dark"] .hero-image-card { border-color: rgba(231, 238, 233, .35); }
 
+.birthday-discount-message, .birthday-date-saved {
+  margin: 10px 0;
+  padding: 11px 12px;
+  border: 1px solid #d6e8d8;
+  border-radius: 7px;
+  background: #f1f8f1;
+  color: #285d3c;
+  font-size: 10px;
+  line-height: 1.55;
+}
+.birthday-discount-message strong, .birthday-date-saved strong { font-weight: 800; }
+.birthday-discount-message span, .birthday-discount-message small, .birthday-date-saved span { display: block; margin-top: 5px; }
+.birthday-discount-message small, .birthday-date-saved span { color: #607466; font-size: 9px; }
+.birthday-discount-badge { display: inline-block; margin-top: 10px; padding: 7px 9px; border-radius: 5px; background: #e8f4e9; color: #28603e; font-size: 9px; font-weight: 800; }
+.birthday-home-greeting { max-width: 390px; }
+.birthday-order-totals { display: grid; gap: 7px; margin: 11px 0; padding: 11px 12px; border: 1px solid #e4ebe4; border-radius: 6px; background: var(--surface-soft); color: var(--text-secondary); font-size: 10px; text-align: left; }
+.birthday-order-totals span { display: flex; justify-content: space-between; gap: 10px; }
+.birthday-order-totals strong { color: var(--ink); }
+.birthday-discount-row { color: #34704a; }
+.order-confirmation .birthday-order-totals { margin: 12px 0; }
+.birthday-admin-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 15px 0; }
+.birthday-admin-metrics > div { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-raised); }
+.birthday-admin-metrics span { color: var(--muted); font-size: 9px; }
+.birthday-admin-metrics strong { color: var(--ink); font-size: 12px; }
+.birthday-admin-settings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 12px; padding: 12px 0 16px; border-bottom: 1px solid var(--line); }
+.birthday-admin-settings > label:not(.birthday-admin-toggle) { display: grid; gap: 6px; color: #4d5e52; font-size: 9px; font-weight: 700; }
+.birthday-admin-settings input[type="number"], .birthday-customer-search input, .birthday-customer-results input { width: 100%; min-width: 0; height: 36px; padding: 0 9px; border: 1px solid #e0e6e0; border-radius: 5px; background: var(--surface-input); color: var(--ink); font: inherit; font-size: 10px; }
+.birthday-admin-settings small { color: var(--muted); font-size: 8px; font-weight: 400; }
+.birthday-admin-toggle { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 10px; font-weight: 700; }
+.birthday-admin-toggle input { accent-color: var(--green); }
+.birthday-admin-settings > p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 9px; line-height: 1.6; }
+.birthday-admin-settings .profile-save { justify-self: start; min-height: 36px; }
+.birthday-admin-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; padding-top: 16px; }
+.birthday-admin-list h3, .birthday-admin-correction h3 { margin: 0 0 10px; font-family: Manrope, sans-serif; font-size: 11px; }
+.birthday-admin-list ul, .birthday-customer-results { margin: 0; padding: 0; list-style: none; }
+.birthday-admin-list li, .birthday-customer-results li { display: grid; gap: 4px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.birthday-admin-list li strong, .birthday-customer-results strong { color: var(--ink); font-size: 9px; }
+.birthday-admin-list li span, .birthday-customer-results small { color: var(--muted); font-size: 8px; }
+.birthday-admin-list li small { color: #859087; font-size: 8px; }
+.birthday-admin-correction { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
+.birthday-customer-search { display: flex; gap: 8px; max-width: 500px; }
+.birthday-customer-search .business-stock-toggle { min-height: 36px; }
+.birthday-customer-results { margin-top: 10px; }
+.birthday-customer-results li { grid-template-columns: minmax(120px, 1fr) minmax(130px, .7fr) auto; align-items: center; gap: 10px; }
+.birthday-customer-results li > span { display: grid; gap: 4px; }
+.birthday-customer-results .business-stock-toggle { min-height: 31px; padding: 6px 9px; font-size: 8px; }
+:root[data-theme="dark"] :is(.birthday-discount-message, .birthday-date-saved, .birthday-discount-badge) {
+  border-color: #3c6348;
+  background: #1d3928;
+  color: #b7e5bf;
+}
+:root[data-theme="dark"] :is(.birthday-discount-message small, .birthday-date-saved span, .birthday-admin-settings > p) { color: #aab9ae; }
+:root[data-theme="dark"] .birthday-order-totals { border-color: var(--line); }
+:root[data-theme="dark"] .birthday-discount-row { color: #9cddb0; }
+@media (max-width: 700px) {
+  .birthday-admin-metrics, .birthday-admin-columns { grid-template-columns: 1fr; }
+  .birthday-admin-settings { grid-template-columns: 1fr 1fr; }
+  .birthday-admin-toggle, .birthday-admin-settings > p { grid-column: 1 / -1; }
+  .birthday-customer-results li { grid-template-columns: 1fr 1fr; }
+  .birthday-customer-results li > span { grid-column: 1 / -1; }
+}
+
 @media (max-width: 620px) {
   .theme-toggle { bottom: 76px; left: 16px; width: 42px; min-height: 42px; }
   .admin-dashboard-shortcut { bottom: 20px; left: 16px; }
