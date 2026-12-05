@@ -249,6 +249,50 @@ export default function BusinessDashboardPage() {
     }
   }
 
+  async function updateProductPricing(productId: string, price: string, discountPrice: string) {
+    if (!session) return;
+    setUpdatingProductId(productId);
+    setError("");
+    try {
+      const response = await fetch(`${apiUrl}/seller/products/${productId}/price`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ price, discountPrice }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      await reloadDashboard();
+      setProductMessage("Product price updated.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not update product pricing.");
+    } finally {
+      setUpdatingProductId("");
+    }
+  }
+
+  async function removeProduct(product: Product) {
+    if (!session || !window.confirm(
+      `Remove "${product.name}" from your listings? It will be hidden from customers and removed from this dashboard. Existing order history will be kept.`,
+    )) return;
+    setUpdatingProductId(product.id);
+    setError("");
+    try {
+      const response = await fetch(`${apiUrl}/seller/products/${product.id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      await reloadDashboard();
+      setProductMessage("Product removed from your listings.");
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : "Could not remove the product.");
+    } finally {
+      setUpdatingProductId("");
+    }
+  }
+
   async function uploadProductImages(productId: string, images: File[]) {
     if (!session || images.length === 0) return;
     if (images.length > 8 || images.some((image) => image.size > 5 * 1024 * 1024)) {
@@ -315,6 +359,7 @@ export default function BusinessDashboardPage() {
             <span className="seller-live-status"><i /> Store active</span>
           </div>
           {error && <div className="profile-alert" role="alert">{error}</div>}
+          {productMessage && <p className="profile-success business-product-message">{productMessage}</p>}
 
           {view === "overview" && (
             <>
@@ -372,7 +417,6 @@ export default function BusinessDashboardPage() {
                   }} /><small>Up to 8 JPEG, PNG, or WebP images · maximum 5 MB each</small></label>
                   {productImagePreviews.length > 0 && <div className="business-image-previews business-field-wide">{productImagePreviews.map((preview, index) => <img src={preview} alt={`Selected product image ${index + 1}`} key={preview} />)}</div>}
                   {productImages.length > 0 && <button className="business-text-button business-field-wide" type="button" onClick={() => setProductImages([])}>Clear selected images</button>}
-                  {productMessage && <p className="profile-success business-product-message">{productMessage}</p>}
                   <button className="profile-save business-field-wide" disabled={savingProduct}>{savingProduct ? "Submitting…" : "Submit for review"}</button>
                 </form>
               </section>
@@ -383,6 +427,8 @@ export default function BusinessDashboardPage() {
                   updatingProductId={updatingProductId}
                   onUpdateAvailability={updateProductAvailability}
                   onUpdateStock={updateProductStock}
+                  onUpdatePricing={updateProductPricing}
+                  onRemoveProduct={removeProduct}
                   uploadingImageProductId={uploadingImageProductId}
                   onUploadImages={uploadProductImages}
                 />
@@ -446,6 +492,8 @@ function ProductList({
   updatingProductId,
   onUpdateAvailability,
   onUpdateStock,
+  onUpdatePricing,
+  onRemoveProduct,
   uploadingImageProductId,
   onUploadImages,
 }: {
@@ -453,13 +501,23 @@ function ProductList({
   updatingProductId: string;
   onUpdateAvailability: (productId: string, inStock: boolean) => void;
   onUpdateStock: (productId: string, stockQuantity: number) => void;
+  onUpdatePricing: (productId: string, price: string, discountPrice: string) => void;
+  onRemoveProduct: (product: Product) => void;
   uploadingImageProductId: string;
   onUploadImages: (productId: string, images: File[]) => void;
 }) {
   const [stockQuantities, setStockQuantities] = useState<Record<string, string>>({});
+  const [priceValues, setPriceValues] = useState<Record<string, { price: string; discountPrice: string }>>({});
 
   useEffect(() => {
     setStockQuantities(Object.fromEntries(products.map((product) => [product.id, String(product.stockQuantity)])));
+  }, [products]);
+
+  useEffect(() => {
+    setPriceValues(Object.fromEntries(products.map((product) => [product.id, {
+      price: String(product.price),
+      discountPrice: product.discountPrice === null ? "" : String(product.discountPrice),
+    }])));
   }, [products]);
 
   if (products.length === 0) return <p className="business-empty">You haven’t listed any products yet.</p>;
@@ -469,7 +527,10 @@ function ProductList({
         <li key={product.id}>
           {product.images[0]?.imageUrl ? <img src={product.images[0].imageUrl} alt="" /> : <span className="business-product-placeholder">▦</span>}
           <span className="business-product-info"><strong>{product.name}</strong><small>{product.category.name} · {product.brand}</small></span>
-          <span className="business-product-price">{formatPrice(product.discountPrice || product.price)}</span>
+          <span className="business-product-price">
+            {formatPrice(product.discountPrice || product.price)}
+            {product.discountPrice && <small>Regular {formatPrice(product.price)}</small>}
+          </span>
           <span className="business-product-actions">
             <span className={product.stockQuantity > 0 ? "business-stock-status business-stock-available" : "business-stock-status business-stock-unavailable"}>
               {product.stockQuantity > 0 ? `${product.stockQuantity} in stock` : "Out of stock"}
@@ -506,7 +567,55 @@ function ProductList({
               }}
             />
           </label>
+            <button
+              className="business-stock-toggle business-remove-product"
+              type="button"
+              onClick={() => onRemoveProduct(product)}
+              disabled={updatingProductId === product.id}
+            >
+              {updatingProductId === product.id ? "Updating…" : "Remove product"}
+            </button>
           </span>
+          <form
+            className="business-price-editor"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const values = priceValues[product.id];
+              if (values) onUpdatePricing(product.id, values.price, values.discountPrice);
+            }}
+          >
+            <label>
+              Price (৳)
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                value={priceValues[product.id]?.price ?? ""}
+                onChange={(event) => setPriceValues({
+                  ...priceValues,
+                  [product.id]: { ...priceValues[product.id], price: event.target.value, discountPrice: priceValues[product.id]?.discountPrice ?? "" },
+                })}
+              />
+            </label>
+            <label>
+              Discount price (৳)
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="No discount"
+                value={priceValues[product.id]?.discountPrice ?? ""}
+                onChange={(event) => setPriceValues({
+                  ...priceValues,
+                  [product.id]: { price: priceValues[product.id]?.price ?? String(product.price), discountPrice: event.target.value },
+                })}
+              />
+            </label>
+            <button type="submit" className="business-stock-toggle" disabled={updatingProductId === product.id}>
+              {updatingProductId === product.id ? "Saving…" : "Update price"}
+            </button>
+          </form>
           <form
             className="business-stock-editor"
             onSubmit={(event) => {

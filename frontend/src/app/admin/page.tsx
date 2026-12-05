@@ -182,8 +182,8 @@ export default function AdminDashboardPage() {
   return (
     <main className="admin-page">
       <header className="admin-topbar">
-        <a className="shop-brand" href="/"><span className="brand-mark">f</span><span>fcommerce<span className="brand-dot">.</span></span></a>
-        <a href="/">View storefront <span aria-hidden="true">↗</span></a>
+        <Link className="shop-brand" href="/"><span className="brand-mark">f</span><span>fcommerce<span className="brand-dot">.</span></span></Link>
+        <Link href="/">View storefront <span aria-hidden="true">↗</span></Link>
       </header>
       <div className="admin-content">
         <div className="admin-heading">

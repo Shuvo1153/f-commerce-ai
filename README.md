@@ -74,7 +74,7 @@ The inventory migration carries over the sum of existing variant quantities. Pro
 The backend uses PostgreSQL, so every group member can share the same records by pointing their backend at the same Supabase project:
 
 1. Create a Supabase project and a **public** Storage bucket named `product-images`.
-2. In the project’s database settings, use the **session-pooler** connection string (port `5432`) for `DATABASE_URL` and `DIRECT_URL`. The direct connection may require IPv6; the transaction pooler is mainly for stateless/serverless connections.
+2. In the project’s database settings, use the **session-pooler** connection string (port `5432`) for `DATABASE_URL` and the direct connection string for `DIRECT_URL`, which Prisma uses for migrations. The direct connection may require IPv6; if unavailable, use Supabase's session pooler for `DIRECT_URL` as well. Avoid the transaction pooler for Prisma migrations.
 3. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` in `.env` using the project URL and server-side secret key. Keep the key private on the backend; never put it in frontend code or commit `.env`.
 4. Set the same `JWT_SECRET` on every backend instance, then apply the schema:
    ```powershell
@@ -122,14 +122,13 @@ The terminal prints a temporary public `https://…trycloudflare.com` link. Shar
 
 ## Public website and group deployment
 
-The root `render.yaml` defines a public Render storefront and API using the shared Supabase database. To deploy:
+The Render Blueprint deploys the NestJS API only. Deploy the Next.js storefront
+from `frontend` on Vercel and configure its `BACKEND_URL` to the Render API
+origin. See [DEPLOYMENT.md](./DEPLOYMENT.md) for dashboard setup, environment
+variables, and production checks.
 
-1. In Render, choose **New → Blueprint** and use the public repository URL `https://github.com/Shuvo1153/f-commerce-ai` if it is not listed under your connected GitHub account. Deploy the Blueprint from `main`.
-2. When prompted, set the API service's `DATABASE_URL`, `DIRECT_URL`, `JWT_SECRET`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` from the private project configuration. Keep secrets in Render's environment settings, never in GitHub. Set `GROQ_API_KEY` and SSLCommerz sandbox credentials if those features are needed.
-3. Copy each service's **Deploy Hook** from its Render settings. In GitHub, add them under **Settings → Secrets and variables → Actions** as `RENDER_API_DEPLOY_HOOK` and `RENDER_STOREFRONT_DEPLOY_HOOK`. The workflow redeploys both services on each push or merge to `main`.
-4. Use the generated storefront URL to share the website. If Render assigns different service URLs, update `BACKEND_URL`, `PUBLIC_BACKEND_URL`, and `FRONTEND_URL` in the Render services to match, then redeploy.
-
-Add groupmates as GitHub collaborators under **Settings → Collaborators**, or have them contribute with pull requests. Only merged changes reach the shared website. Everyone using the deployed app writes to the same Supabase database; images are shared when Supabase Storage is configured.
-
-The free Render services sleep when idle, and the Supabase Free project can pause after inactivity. The first request after a sleep/pause may be delayed while services wake up.
+Add groupmates as GitHub collaborators under **Settings → Collaborators**, or
+have them contribute with pull requests. Only merged changes reach the shared
+website. Everyone using the deployed app writes to the same Supabase database;
+images are shared when Supabase Storage is configured.
 

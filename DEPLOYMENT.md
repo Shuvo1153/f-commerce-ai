@@ -1,61 +1,102 @@
-# Public deployment
+# Production deployment
 
-The project uses GitHub for code, Supabase for the shared PostgreSQL database
-and uploaded images, Render for the NestJS API, and Vercel for the storefront.
+The public architecture is a NestJS API on Render, a Next.js storefront on
+Vercel, and PostgreSQL plus image storage on Supabase. The root `render.yaml`
+deploys the API only; Vercel deploys the `frontend` directory.
 
-## 1. Shared database
+The configured Render API is currently
+`https://f-commerce-api-w6no.onrender.com`. Use the URL shown in the Render
+dashboard if the service URL changes.
 
-1. Create a Supabase project.
-2. Create a public Storage bucket named `product-images`.
-3. Copy the session-pooler connection string for `DATABASE_URL` and the direct
-   connection string for `DIRECT_URL`.
-4. Generate a long random `JWT_SECRET`. Keep all credentials private.
+## 1. Configure the Render API
 
-## 2. Deploy the API to Render
+In Render, open the existing `f-commerce-api` Blueprint service, connect it to
+`Shuvo1153/f-commerce-ai`, and deploy from `main`. The Blueprint uses the
+backend Dockerfile and checks `/api/v1/health`. Keep auto-deploy enabled if
+pushes to `main` should deploy automatically.
 
-1. Sign in to Render and create a Blueprint from
+Set these variables in the Render service's **Environment** settings:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | Supabase PostgreSQL session-pooler connection URL |
+| `DIRECT_URL` | Supabase direct connection URL for Prisma migrations |
+| `JWT_SECRET` | A long, randomly generated secret; keep it private |
+| `SUPABASE_URL` | Supabase project URL |
+| `SUPABASE_SERVICE_ROLE_KEY` | Supabase service-role key; never put this in the frontend |
+| `FRONTEND_URL` | The Vercel production origin, for example `https://your-store.vercel.app` |
+| `PUBLIC_BACKEND_URL` | The Render API origin; the Blueprint currently sets this to the URL above |
+
+`SUPABASE_STORAGE_BUCKET` is set to `product-images` in the Blueprint. The
+bucket must exist in Supabase and be public for product/profile images.
+
+For Vercel preview deployments, optionally add `CORS_ORIGINS` as a
+comma-separated list of exact HTTPS origins. Do not use wildcard origins.
+`GROQ_API_KEY` is optional and enables the AI assistant. SSLCommerz variables
+are optional; keep `SSLCOMMERZ_IS_LIVE=false` while using sandbox credentials.
+
+Before deploying the updated API code, ensure `FRONTEND_URL` is set to the
+HTTPS production Vercel origin. The updated API validates production CORS
+origins at startup and will not start with an invalid or non-HTTPS origin. If
+the Vercel project does not exist yet, create it first using the steps below,
+set its `BACKEND_URL`, deploy it, then return to Render to set `FRONTEND_URL`.
+
+The backend Dockerfile runs `prisma migrate deploy` when the service starts.
+No new migration is included in this project change. Review Render logs after a
+deployment and do not add or run schema migrations without reviewing them.
+
+## 2. Deploy the storefront to Vercel
+
+1. In Vercel, choose **Add New → Project** and import
    `https://github.com/Shuvo1153/f-commerce-ai`.
-2. Select the repository's `render.yaml` and deploy the `f-commerce-api`
-   service.
-3. In the API service's Environment settings, fill in `DATABASE_URL`,
-   `DIRECT_URL`, `JWT_SECRET`, `SUPABASE_URL`, and
-   `SUPABASE_SERVICE_ROLE_KEY`. `SUPABASE_STORAGE_BUCKET` is already set to
-   `product-images`.
-4. Copy the API's public URL. The current configuration uses
-   `https://f-commerce-api-w6no.onrender.com`; use the URL shown in your
-   Render service if it differs.
-5. After creating the Vercel deployment, set `FRONTEND_URL` in Render to the
-   Vercel production domain and make sure `PUBLIC_BACKEND_URL` matches the
-   Render API URL, then redeploy the API.
+2. Set **Root Directory** to `frontend`. Keep the **Next.js** framework preset,
+   default build command (`npm run build`), and default output settings.
+3. If Vercel offers **Include source files outside the Root Directory**, enable
+   it so the project can use the repository-level npm workspace lockfile.
+4. Add `BACKEND_URL` with the Render API origin, for example
+   `https://f-commerce-api-w6no.onrender.com`. Set it for **Production** and
+   **Preview** deployments. Do not add database, JWT, or Supabase secrets to
+   Vercel.
+5. In **Settings → Git**, use `main` as the Production Branch and leave
+   automatic production deployments enabled.
+6. Deploy. Copy the resulting production domain, then set Render's
+   `FRONTEND_URL` to that exact origin and redeploy the API if needed.
+7. If the Render API service has a different URL, update both `BACKEND_URL` in
+   Vercel and `PUBLIC_BACKEND_URL` in Render to match it.
 
-The API Docker image runs `npx prisma migrate deploy` before starting the
-server. Add `GROQ_API_KEY` if the AI assistant should be enabled. Add SSLCommerz
-credentials only if hosted payments are configured.
+No `vercel.json` is required: Vercel's Next.js preset uses the app's
+`frontend/next.config.js`. Production builds require `BACKEND_URL` and reject
+localhost or non-HTTPS API origins. Local development defaults to
+`http://localhost:3001`.
 
-## 3. Deploy the storefront to Vercel
+## 3. Automatic deployments
 
-1. Sign in to Vercel and import
-   `https://github.com/Shuvo1153/f-commerce-ai`.
-2. Set **Root Directory** to `frontend`.
-3. Add the environment variable `BACKEND_URL` with the Render API URL.
-4. Deploy, then copy the Vercel production domain into Render's `FRONTEND_URL`.
+The Render Blueprint sets `autoDeployTrigger: commit` for `main`. Vercel should
+use its Git integration with `main` as the Production Branch and automatic
+production deployments enabled. The repository currently has no GitHub Actions
+deployment workflow; do not add deploy-hook secrets unless a workflow is added.
 
-The frontend proxies API requests through `/api/v1`, so visitors only need
-the Vercel website URL. Redeploy the frontend after changing `BACKEND_URL`.
-Never add database or service-role credentials to Vercel; those belong only in
-the Render API environment.
+## 4. Verify the deployment
 
-## 4. Automatic updates and shared data
+After both services deploy:
 
-Both providers are connected to the same GitHub repository and `main` branch.
-Vercel deploys frontend changes automatically; Render's Blueprint is configured
-to deploy API changes automatically. Members need write access to this GitHub
-repository to push or merge changes.
+1. Open `https://<render-api-domain>/api/v1/health`; expect HTTP 200 and
+   `{"status":"ok","service":"F-Commerce API"}`.
+2. Open `https://<render-api-domain>/api/v1/products`; expect a JSON product
+   list. This also verifies the API can query its database.
+3. Open the Vercel production URL, then visit `/login` and `/signup`.
+4. Create a test account, sign in, open a product, add it to the cart, and
+   check `/profile`. Use a test account rather than sharing a real password.
+5. Check browser developer tools and Render logs if a request fails. Verify
+   profile/product images load; image uploads require the Supabase bucket and
+   service-role variables to be configured.
+6. Test the AI assistant only if `GROQ_API_KEY` is set. Test online payments
+   only with SSLCommerz sandbox credentials before enabling live mode.
 
-Visitors can register their own accounts on the public Vercel URL. Their user
-accounts and associated data are stored in the shared Supabase database, with
-application-level ownership separating each user's private records. Product
-catalog and seller data are shared across users.
+The API health and product endpoints have been checked from this workspace and
+returned HTTP 200. The Vercel dashboard deployment and its environment settings
+still need to be completed and verified by a project administrator.
 
-Add group members in GitHub under:
-`Settings -> Collaborators -> Add people`.
+Render's free service may sleep while idle, and Supabase's free project may
+pause after inactivity. The first request afterward can take longer while they
+wake up.

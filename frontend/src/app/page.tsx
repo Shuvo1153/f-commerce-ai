@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import AiChat from "../components/ai-chat";
 import FeaturedImageCarousel from "../components/featured-image-carousel";
 import NewArrivalsCarousel from "../components/new-arrivals-carousel";
-import { CatalogProduct, formatPrice, getProductImage } from "../lib/product-catalog";
+import { CatalogProduct, formatPrice, getProductImage, productPhotos } from "../lib/product-catalog";
 
 const apiUrl = "/api/v1";
 const categoryOrder = ["Electronics", "Shirts", "Pants", "Sneakers", "Perfumes", "Jewellery Collection", "Men's Collection", "Women's Collection", "Bags"];
@@ -196,6 +196,12 @@ export default function Home() {
     .flatMap((section) => section.products.map(({ product }) => product))
     .filter((product) => product.images.length > 0)
     .slice(0, 2);
+  const heroShowcaseProducts: CatalogProduct[] = [
+    ...heroFeaturedProducts.map((product) => ({ ...product, inStock: true })),
+    ...products.filter((product) =>
+      product.inStock && !heroFeaturedProducts.some((featuredProduct) => featuredProduct.id === product.id),
+    ).slice(0, Math.max(0, 2 - heroFeaturedProducts.length)),
+  ].slice(0, 2);
   const searchResultsActive = Boolean(search.trim() && (aiSearchLoading || aiSearchResultIds !== null || aiSearchNotice));
   const cartCount = Object.values(cart).reduce((total, quantity) => total + quantity, 0);
   const cartProducts = Object.entries(cart).map(([id, quantity]) => ({
@@ -557,12 +563,33 @@ export default function Home() {
               </div>
               <div className="hero-art" aria-label="Featured products">
                 <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
-                {heroFeaturedProducts.map((product, index) => (
+                {heroShowcaseProducts.length > 0 ? heroShowcaseProducts.map((product, index) => (
                   <Link href={`/products/${product.id}`} className={`hero-image-card ${index === 0 ? "hero-phone" : "hero-headphones"}`} key={product.id} aria-label={`View ${product.name}`}>
-                    <img src={product.images.find((image) => image.isPrimary)?.imageUrl || product.images[0].imageUrl} alt={product.name} />
+                    <img src={getProductImage(product)} alt={product.name} />
+                    <span className="hero-product-card-info">
+                      <span>{product.category?.name || "FEATURED PICK"}</span>
+                      <strong>{product.name}</strong>
+                      <b>{formatPrice(product.discountPrice || product.price)}</b>
+                    </span>
                   </Link>
-                ))}
-                <div className="hero-tag"><span>CURATED FOR YOU</span><strong>Fresh picks,</strong><strong>fair prices.</strong></div>
+                )) : (
+                  <>
+                    <a href="#products" onClick={() => setCategory("Men's Collection")} className="hero-image-card hero-phone" aria-label="Explore men's collection">
+                      <img src={productPhotos["Men's Collection"]} alt="Men's collection fashion" />
+                      <span className="hero-product-card-info"><span>MEN'S COLLECTION</span><strong>Everyday style</strong><b>Explore the edit ↗</b></span>
+                    </a>
+                    <a href="#products" onClick={() => setCategory("Bags")} className="hero-image-card hero-headphones" aria-label="Explore bags">
+                      <img src={productPhotos.Bags} alt="Everyday bags" />
+                      <span className="hero-product-card-info"><span>ACCESSORIES</span><strong>Bags for every day</strong><b>Find your carry ↗</b></span>
+                    </a>
+                  </>
+                )}
+                {heroShowcaseProducts.length === 1 && (
+                  <a href="#products" onClick={() => setCategory("Bags")} className="hero-image-card hero-headphones" aria-label="Explore bags">
+                    <img src={productPhotos.Bags} alt="Everyday bags" />
+                    <span className="hero-product-card-info"><span>ACCESSORIES</span><strong>Bags for every day</strong><b>Find your carry ↗</b></span>
+                  </a>
+                )}
                 <span className="hero-sparkle sparkle-one">✳</span><span className="hero-sparkle sparkle-two">✦</span>
               </div>
             </section>

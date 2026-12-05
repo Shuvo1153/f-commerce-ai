@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Controller,
+  Delete,
   Get,
   Header,
   Headers,
@@ -78,6 +79,7 @@ export class SellerController {
         where: { userId },
         include: {
           products: {
+            where: { status: { not: "ARCHIVED" } },
             orderBy: { createdAt: "desc" },
             include: {
               category: true,
@@ -105,7 +107,7 @@ export class SellerController {
     const firstChartMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 5, 1));
     const [products, categories, orders, sales, monthlyOrders, pendingOrders] = await Promise.all([
       this.prisma.product.findMany({
-        where: { sellerId: seller.id },
+        where: { sellerId: seller.id, status: { not: "ARCHIVED" } },
         orderBy: { createdAt: "desc" },
         include: { category: true, images: { orderBy: { sortOrder: "asc" } } },
       }),
@@ -321,9 +323,10 @@ export class SellerController {
     }
     const product = await this.prisma.product.findFirst({
       where: { id, sellerId: seller.id },
-      select: { id: true, _count: { select: { images: true } } },
+      select: { id: true, status: true, _count: { select: { images: true } } },
     });
     if (!product) throw new NotFoundException("Product not found for this business.");
+    if (product.status === "ARCHIVED") throw new ConflictException("Removed products cannot be changed.");
 
     const savedImages: StoredImage[] = [];
     try {
@@ -369,15 +372,84 @@ export class SellerController {
     }
     const product = await this.prisma.product.findFirst({
       where: { id, sellerId: seller.id },
-      select: { id: true },
+      select: { id: true, status: true },
     });
     if (!product) throw new NotFoundException("Product not found for this business.");
+    if (product.status === "ARCHIVED") throw new ConflictException("Removed products cannot be changed.");
 
     return this.prisma.product.update({
       where: { id: product.id },
       data: { stockQuantity },
       select: { id: true, stockQuantity: true },
     });
+  }
+
+  @Patch("products/:id/price")
+  async updateProductPrice(
+    @Headers("authorization") authorization: string | undefined,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    const userId = getUserIdFromAuthorization(authorization);
+    if (!isRecord(body) || !("price" in body)) {
+      throw new BadRequestException("Enter a product price.");
+    }
+    const price = parsePrice(body.price, "Price");
+    const discountPrice = body.discountPrice === undefined || body.discountPrice === null ||
+      body.discountPrice === "" ? null : parsePrice(body.discountPrice, "Discount price");
+    if (discountPrice && discountPrice.gte(price)) {
+      throw new BadRequestException("Discount price must be less than the regular price.");
+    }
+
+    const seller = await this.prisma.sellerProfile.findUnique({
+      where: { userId },
+      select: { id: true, verificationStatus: true },
+    });
+    if (!seller || seller.verificationStatus !== "VERIFIED") {
+      throw new ConflictException("An active business profile is required to update prices.");
+    }
+    const product = await this.prisma.product.findFirst({
+      where: { id, sellerId: seller.id },
+      select: { id: true, status: true },
+    });
+    if (!product) throw new NotFoundException("Product not found for this business.");
+    if (product.status === "ARCHIVED") throw new ConflictException("Removed products cannot be changed.");
+
+    return this.prisma.product.update({
+      where: { id: product.id },
+      data: { price, discountPrice },
+      select: { id: true, price: true, discountPrice: true },
+    });
+  }
+
+  @Delete("products/:id")
+  async removeProduct(
+    @Headers("authorization") authorization: string | undefined,
+    @Param("id") id: string,
+  ) {
+    const userId = getUserIdFromAuthorization(authorization);
+    const seller = await this.prisma.sellerProfile.findUnique({
+      where: { userId },
+      select: { id: true, verificationStatus: true },
+    });
+    if (!seller || seller.verificationStatus !== "VERIFIED") {
+      throw new ConflictException("An active business profile is required to remove products.");
+    }
+    const product = await this.prisma.product.findFirst({
+      where: { id, sellerId: seller.id },
+      select: { id: true, status: true },
+    });
+    if (!product) throw new NotFoundException("Product not found for this business.");
+    if (product.status === "ARCHIVED") return { id: product.id, status: product.status };
+
+    await this.prisma.$transaction(async (transaction) => {
+      await transaction.featuredProduct.deleteMany({ where: { productId: product.id } });
+      await transaction.product.update({
+        where: { id: product.id },
+        data: { status: "ARCHIVED" },
+      });
+    });
+    return { id: product.id, status: "ARCHIVED" };
   }
 
   @Patch("products/:id/availability")
@@ -404,6 +476,7 @@ export class SellerController {
       select: { id: true, status: true },
     });
     if (!product) throw new NotFoundException("Product not found for this business.");
+    if (product.status === "ARCHIVED") throw new ConflictException("Removed products cannot be changed.");
     if (product.status === "DRAFT" || product.status === "PENDING" || product.status === "REJECTED") {
       throw new ConflictException("Only admin-approved products can be published or hidden.");
     }
