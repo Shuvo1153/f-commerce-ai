@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import AiChat from "../components/ai-chat";
 import FeaturedImageCarousel from "../components/featured-image-carousel";
 import NewArrivalsCarousel from "../components/new-arrivals-carousel";
+import { ThemeToggle } from "../components/theme-provider";
 import { CatalogProduct, formatPrice, getProductImage, productPhotos } from "../lib/product-catalog";
 
 const apiUrl = "/api/v1";
@@ -423,6 +424,7 @@ export default function Home() {
           </form>
           <div className="header-account">
             <button className="icon-action cart-action" type="button" aria-label={`Cart with ${cartCount} items`} aria-expanded={cartOpen} onClick={() => setCartOpen(true)}><span>♧</span><b>Cart</b><i>{cartCount}</i></button>
+            <ThemeToggle placement="header" />
             <a className="header-profile" href={session ? "/profile" : "/login"} aria-label={session ? "My profile" : "Sign in"} title={session ? "My profile" : "Sign in"}>
               <span className="header-avatar">
                 {session?.user.avatarUrl ? <img src={session.user.avatarUrl} alt="" /> : avatarInitials}
