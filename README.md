@@ -73,6 +73,8 @@ Use the database command above only to provision the first admin. Keep admin acc
 
 Sellers enter a product's available quantity when publishing it and can view and update the exact quantity from the business dashboard. Customers only see whether a product is in stock or out of stock; exact quantities are not included in public product responses. Products with zero stock remain visible but cannot be added to the cart or ordered. Stock is reserved atomically when an order is placed to prevent overselling, and is returned if an online payment fails or is cancelled.
 
+For products in Men's Collection and Women's Collection, sellers choose one sizing system per listing: letter sizes (S, M, L, XL, XXL) or numeric sizes (36, 38, 40, 42, 44). They select the sizes they sell and enter each size's stock separately; the dashboard keeps the product's total stock equal to the sum of those sizes. Sellers can add sizes to existing listings and update each size's quantity. Customers can choose only an in-stock size on the product page; the selected size is saved with the order, and its stock is reserved and restored with the product inventory.
+
 The inventory migration carries over the sum of existing variant quantities. Products without variant quantities start at zero, so sellers should verify and enter their actual stock in the dashboard after migrating.
 
 ## Shared cloud database (Supabase)

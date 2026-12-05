@@ -40,7 +40,7 @@ export class ProductController {
         stockQuantity: true,
         images: { select: { id: true, imageUrl: true, isPrimary: true, sortOrder: true } },
         variants: {
-          select: { id: true, variantName: true, variantValue: true, priceAdjustment: true },
+          select: { id: true, variantName: true, variantValue: true, priceAdjustment: true, stockQuantity: true },
         },
         category: { select: { name: true } },
         seller: { select: { businessName: true } },
@@ -48,6 +48,10 @@ export class ProductController {
     }).then((products) => products.map(({ stockQuantity, ...product }) => ({
       ...product,
       inStock: stockQuantity > 0,
+      variants: product.variants.map(({ stockQuantity: variantStock, ...variant }) => ({
+        ...variant,
+        inStock: variantStock > 0,
+      })),
     })));
   }
 
@@ -75,12 +79,21 @@ export class ProductController {
           orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
           select: { id: true, imageUrl: true, isPrimary: true, sortOrder: true },
         },
+        variants: {
+          where: { variantName: "Size" },
+          orderBy: { variantValue: "asc" },
+          select: { id: true, variantName: true, variantValue: true, stockQuantity: true },
+        },
         category: { select: { name: true } },
         seller: { select: { businessName: true } },
       },
     }).then((products) => products.map(({ stockQuantity, ...product }) => ({
       ...product,
       inStock: stockQuantity > 0,
+      variants: product.variants.map(({ stockQuantity: variantStock, ...variant }) => ({
+        ...variant,
+        inStock: variantStock > 0,
+      })),
     })));
   }
 
@@ -103,6 +116,11 @@ export class ProductController {
         images: {
           orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }],
           select: { id: true, imageUrl: true, isPrimary: true, sortOrder: true },
+        },
+        variants: {
+          where: { variantName: "Size" },
+          orderBy: { variantValue: "asc" },
+          select: { id: true, variantValue: true, stockQuantity: true },
         },
         category: { select: { name: true } },
         seller: { select: { businessName: true } },
@@ -155,7 +173,8 @@ export class ProductController {
         stockQuantity: true,
         images: { select: { id: true, imageUrl: true, isPrimary: true, sortOrder: true }, orderBy: { sortOrder: "asc" } },
         variants: {
-          select: { id: true, variantName: true, variantValue: true, priceAdjustment: true },
+          orderBy: { variantValue: "asc" },
+          select: { id: true, variantName: true, variantValue: true, priceAdjustment: true, stockQuantity: true },
         },
         category: { select: { name: true, slug: true } },
         seller: { select: { businessName: true } },
@@ -167,6 +186,13 @@ export class ProductController {
     });
     if (!product) throw new NotFoundException("Product not found.");
     const { stockQuantity, ...publicProduct } = product;
-    return { ...publicProduct, inStock: stockQuantity > 0 };
+    return {
+      ...publicProduct,
+      inStock: stockQuantity > 0,
+      variants: publicProduct.variants.map(({ stockQuantity: variantStock, ...variant }) => ({
+        ...variant,
+        inStock: variantStock > 0,
+      })),
+    };
   }
 }

@@ -72,7 +72,13 @@ type PurchaseOrder = {
     status: string;
     subtotal: string;
     seller: { businessName: string };
-    items: { productNameSnapshot: string; quantity: number; unitPrice: string; subtotal: string }[];
+    items: {
+      productNameSnapshot: string;
+      quantity: number;
+      unitPrice: string;
+      subtotal: string;
+      variant: { variantName: string; variantValue: string } | null;
+    }[];
   }[];
 };
 
@@ -514,7 +520,7 @@ export default function ProfilePage() {
                         {order.sellerOrders.map((sellerOrder) => (
                           <div className="purchase-seller-order" key={sellerOrder.id}>
                             <div className="purchase-seller-heading"><strong>{sellerOrder.seller.businessName}</strong><span className={`business-order-status status-${sellerOrder.status.toLowerCase()}`}>{sellerOrder.status}</span></div>
-                            <ul>{sellerOrder.items.map((item, index) => <li key={`${sellerOrder.id}-${index}`}>{item.productNameSnapshot} × {item.quantity}<span>{formatPrice(item.subtotal)}</span></li>)}</ul>
+                            <ul>{sellerOrder.items.map((item, index) => <li key={`${sellerOrder.id}-${index}`}>{item.productNameSnapshot}{item.variant?.variantName === "Size" ? ` · Size ${item.variant.variantValue}` : ""} × {item.quantity}<span>{formatPrice(item.subtotal)}</span></li>)}</ul>
                             {sellerOrder.status === "CONFIRMED" && <div className="purchase-seller-confirmed">✓ Seller confirmed your order. Your items are being prepared for delivery.</div>}
                             {sellerOrder.status === "PENDING" && <p className="purchase-seller-pending">Waiting for the seller to confirm this order.</p>}
                           </div>

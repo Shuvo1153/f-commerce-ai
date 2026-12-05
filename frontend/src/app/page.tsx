@@ -7,6 +7,7 @@ import AiChat from "../components/ai-chat";
 import FeaturedImageCarousel from "../components/featured-image-carousel";
 import NewArrivalsCarousel from "../components/new-arrivals-carousel";
 import { ThemeToggle } from "../components/theme-provider";
+import { parseCartItemKey } from "../lib/cart";
 import { CatalogProduct, formatPrice, getProductImage, productPhotos } from "../lib/product-catalog";
 
 const apiUrl = "/api/v1";
@@ -220,14 +221,17 @@ export default function Home() {
   ].slice(0, 2);
   const searchResultsActive = Boolean(search.trim() && (aiSearchLoading || aiSearchResultIds !== null || aiSearchNotice));
   const cartCount = Object.values(cart).reduce((total, quantity) => total + quantity, 0);
-  const cartProducts = Object.entries(cart).map(([id, quantity]) => ({
-    id,
-    quantity,
-    product: products.find((item) => item.id === id),
-  }));
+  const cartProducts = Object.entries(cart).map(([id, quantity]) => {
+    const { productId, variantId } = parseCartItemKey(id);
+    const product = products.find((item) => item.id === productId);
+    const variant = product?.variants?.find((item) => item.id === variantId);
+    return { id, productId, variantId, variant, quantity, product };
+  });
   const cartTotalCents = cartProducts.reduce(
-    (total, { product, quantity }) =>
-      total + (product ? Math.round(Number(product.discountPrice || product.price) * 100) * quantity : 0),
+    (total, { product, variant, quantity }) =>
+      total + (product
+        ? Math.round((Number(product.discountPrice || product.price) + Number(variant?.priceAdjustment || 0)) * 100) * quantity
+        : 0),
     0,
   );
   const cartTotal = cartTotalCents / 100;
@@ -236,7 +240,10 @@ export default function Home() {
     cartTotal >= Number(birthdayDiscount.minimumSubtotal)
     ? Math.floor((cartTotalCents * birthdayDiscountBasisPoints + 5000) / 10000) / 100
     : 0;
-  const cartHasUnavailableItems = cartProducts.some(({ product }) => !product || !product.inStock);
+  const cartHasUnavailableItems = cartProducts.some(({ product, variantId, variant, quantity }) =>
+    !product || !product.inStock || (variantId
+      ? !variant || !variant.inStock
+      : Boolean(product.variants?.some((item) => item.variantName === "Size"))));
 
   async function submitSearch(event: FormEvent) {
     event.preventDefault();
@@ -293,6 +300,10 @@ export default function Home() {
   }
 
   function addToCart(product: CatalogProduct) {
+    if (product.variants?.some((variant) => variant.variantName === "Size")) {
+      router.push(`/products/${product.id}`);
+      return;
+    }
     if (!product.inStock || (cart[product.id] || 0) >= 99) return;
     const nextCart = { ...cart, [product.id]: (cart[product.id] || 0) + 1 };
     setCart(nextCart);
@@ -301,8 +312,14 @@ export default function Home() {
   }
 
   function setCartQuantity(productId: string, quantity: number) {
-    const product = products.find((item) => item.id === productId);
-    if (quantity > 99 || (quantity > 0 && (!product || !product.inStock))) return;
+    const { productId: catalogProductId, variantId } = parseCartItemKey(productId);
+    const product = products.find((item) => item.id === catalogProductId);
+    const variant = product?.variants?.find((item) => item.id === variantId);
+    const isIncreasing = quantity > (cart[productId] || 0);
+    if (quantity > 99 || (quantity > 0 && isIncreasing && (
+      !product || !product.inStock ||
+      (variantId ? !variant || !variant.inStock : Boolean(product.variants?.some((item) => item.variantName === "Size")))
+    ))) return;
     const nextCart = { ...cart };
     if (quantity > 0) nextCart[productId] = quantity;
     else delete nextCart[productId];
@@ -379,7 +396,11 @@ export default function Home() {
           Authorization: `Bearer ${session.accessToken}`,
         },
         body: JSON.stringify({
-          items: cartProducts.map(({ id, quantity }) => ({ productId: id, quantity })),
+          items: cartProducts.map(({ productId, variantId, quantity }) => ({
+            productId,
+            ...(variantId ? { variantId } : {}),
+            quantity,
+          })),
           shippingAddress: deliveryAddress,
           paymentMethod,
         }),
@@ -583,21 +604,28 @@ export default function Home() {
             ) : (
               <>
                 <ul className="cart-items">
-                  {cartProducts.map(({ id, product, quantity }) => {
+                  {cartProducts.map(({ id, product, variantId, variant, quantity }) => {
                     const image = product ? getProductImage(product) : undefined;
+                    const hasSizeOptions = Boolean(product?.variants?.some((item) => item.variantName === "Size"));
+                    const itemInStock = Boolean(product?.inStock && (variantId
+                      ? variant?.inStock
+                      : !hasSizeOptions));
                     return (
                       <li className="cart-item" key={id}>
                         {image && <img src={image} alt="" />}
                         <div className="cart-item-details">
                           <strong>{product?.name || "Product no longer available"}</strong>
-                          {product && <span>{formatPrice(product.discountPrice || product.price)} each</span>}
+                          {variant && <small>Size: {variant.variantValue}</small>}
+                          {product && <span>{formatPrice(Number(product.discountPrice || product.price) + Number(variant?.priceAdjustment || 0))} each</span>}
                           <span className="cart-item-quantity">
                             <button type="button" onClick={() => setCartQuantity(id, quantity - 1)} aria-label={`Decrease ${product?.name || "product"} quantity`}>−</button>
                             <span>Quantity: {quantity}</span>
-                            <button type="button" onClick={() => setCartQuantity(id, quantity + 1)} disabled={!product || !product.inStock || quantity >= 99} aria-label={`Increase ${product?.name || "product"} quantity`}>+</button>
+                            <button type="button" onClick={() => setCartQuantity(id, quantity + 1)} disabled={!itemInStock || quantity >= 99} aria-label={`Increase ${product?.name || "product"} quantity`}>+</button>
                           </span>
-                          {product && <small className={product.inStock ? "cart-stock-available" : "cart-stock-error"}>
-                            {product.inStock ? "In Stock" : "Out of Stock"}
+                          {product && <small className={itemInStock ? "cart-stock-available" : "cart-stock-error"}>
+                            {!variantId && product.variants?.some((item) => item.variantName === "Size")
+                              ? "Choose a size on the product page"
+                              : itemInStock ? "In Stock" : "Out of Stock"}
                           </small>}
                         </div>
                         <button className="cart-remove" type="button" onClick={() => removeFromCart(id)} aria-label={`Remove ${product?.name || "unavailable product"} from cart`}>Remove</button>
@@ -761,7 +789,14 @@ export default function Home() {
                         {product.inStock ? "In Stock" : "Out of Stock"}
                       </p>
                       <div className="seller-line"><span className="seller-check">✓</span>{product.seller?.businessName || "Verified seller"}</div>
-                      <div className="product-bottom"><strong className="product-price">{formatPrice(price)}</strong><button className="add-button" onClick={() => addToCart(product)} disabled={!product.inStock || (cart[product.id] || 0) >= 99} aria-label={`Add ${product.name} to cart`}>+</button></div>
+                      <div className="product-bottom">
+                        <strong className="product-price">{formatPrice(price)}</strong>
+                        {product.variants?.some((variant) => variant.variantName === "Size") ? (
+                          <Link className="add-button size-select-link" href={`/products/${product.id}`} aria-label={`Choose a size for ${product.name}`}>Size</Link>
+                        ) : (
+                          <button className="add-button" onClick={() => addToCart(product)} disabled={!product.inStock || (cart[product.id] || 0) >= 99} aria-label={`Add ${product.name} to cart`}>+</button>
+                        )}
+                      </div>
                     </div>
                   </article>
                 );

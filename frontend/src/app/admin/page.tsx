@@ -34,6 +34,7 @@ type ProductForReview = {
   status: "PENDING" | "REJECTED";
   createdAt: string;
   images: { id: string; imageUrl: string; isPrimary: boolean; sortOrder: number }[];
+  variants: { id: string; variantValue: string; stockQuantity: number }[];
   category: { name: string } | null;
   seller: { businessName: string } | null;
 };
@@ -334,6 +335,7 @@ export default function AdminDashboardPage() {
                     <strong>{product.name}</strong>
                     <small>{product.category?.name || product.brand} · {product.seller?.businessName || "Marketplace seller"}</small>
                     <span>{formatPrice(product.discountPrice || product.price)} · {product.stockQuantity} in stock · {product.status === "PENDING" ? "Pending review" : "Previously rejected"}</span>
+                    {product.variants.length > 0 && <small>Sizes: {product.variants.map((variant) => `${variant.variantValue} (${variant.stockQuantity})`).join(", ")}</small>}
                     <p>{product.description}</p>
                   </div>
                   <div className="admin-review-actions">

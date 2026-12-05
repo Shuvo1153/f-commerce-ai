@@ -8,17 +8,27 @@ export async function releaseReservedStock(
     where: { orderId },
     select: {
       items: {
-        select: { productId: true, quantity: true },
+        select: { productId: true, variantId: true, quantity: true },
       },
     },
   });
-  const quantities = new Map<string, number>();
+  const productQuantities = new Map<string, number>();
+  const variantQuantities = new Map<string, number>();
   for (const item of sellerOrders.flatMap((sellerOrder) => sellerOrder.items)) {
-    quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity);
+    productQuantities.set(item.productId, (productQuantities.get(item.productId) || 0) + item.quantity);
+    if (item.variantId) {
+      variantQuantities.set(item.variantId, (variantQuantities.get(item.variantId) || 0) + item.quantity);
+    }
   }
-  for (const [productId, quantity] of quantities) {
+  for (const [productId, quantity] of productQuantities) {
     await transaction.product.update({
       where: { id: productId },
+      data: { stockQuantity: { increment: quantity } },
+    });
+  }
+  for (const [variantId, quantity] of variantQuantities) {
+    await transaction.productVariant.update({
+      where: { id: variantId },
       data: { stockQuantity: { increment: quantity } },
     });
   }

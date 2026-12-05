@@ -21,6 +21,12 @@ import { Prisma } from "@prisma/client";
 import { randomUUID } from "crypto";
 import { readFile } from "fs/promises";
 import { getUserIdFromAuthorization } from "../auth/access-token";
+import {
+  isSizedCategory,
+  parseSizeInventory,
+  parseSizeSystem,
+  sizeSystemForValue,
+} from "../products/product-sizes";
 import { PrismaService } from "../prisma.service";
 import { ImageStorageService, StoredImage } from "../storage/image-storage.service";
 
@@ -84,11 +90,12 @@ export class SellerController {
             include: {
               category: true,
               images: { orderBy: { sortOrder: "asc" } },
+              variants: { orderBy: { variantValue: "asc" } },
             },
           },
         },
       }),
-      this.prisma.category.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }),
+      this.prisma.category.findMany({ select: { id: true, name: true, slug: true }, orderBy: { name: "asc" } }),
     ]);
     return { sellerProfile, categories };
   }
@@ -109,9 +116,13 @@ export class SellerController {
       this.prisma.product.findMany({
         where: { sellerId: seller.id, status: { not: "ARCHIVED" } },
         orderBy: { createdAt: "desc" },
-        include: { category: true, images: { orderBy: { sortOrder: "asc" } } },
+        include: {
+          category: true,
+          images: { orderBy: { sortOrder: "asc" } },
+          variants: { orderBy: { variantValue: "asc" } },
+        },
       }),
-      this.prisma.category.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }),
+      this.prisma.category.findMany({ select: { id: true, name: true, slug: true }, orderBy: { name: "asc" } }),
       this.prisma.sellerOrder.findMany({
         where: { sellerId: seller.id },
         orderBy: { createdAt: "desc" },
@@ -125,7 +136,15 @@ export class SellerController {
               payments: { select: { paymentMethod: true }, take: 1 },
             },
           },
-          items: { select: { productNameSnapshot: true, quantity: true, unitPrice: true, subtotal: true } },
+          items: {
+            select: {
+              productNameSnapshot: true,
+              quantity: true,
+              unitPrice: true,
+              subtotal: true,
+              variant: { select: { variantName: true, variantValue: true } },
+            },
+          },
         },
       }),
       this.prisma.sellerOrder.aggregate({
@@ -254,12 +273,37 @@ export class SellerController {
     const price = parsePrice(body.price, "Price");
     const discountPrice = body.discountPrice === undefined || body.discountPrice === null ||
       body.discountPrice === "" ? null : parsePrice(body.discountPrice, "Discount price");
-    const stockQuantity = parseStockQuantity(body.stockQuantity);
     if (discountPrice && discountPrice.gte(price)) {
       throw new BadRequestException("Discount price must be less than the regular price.");
     }
-    const category = await this.prisma.category.findUnique({ where: { id: categoryId }, select: { id: true } });
+    const category = await this.prisma.category.findUnique({
+      where: { id: categoryId },
+      select: { id: true, slug: true },
+    });
     if (!category) throw new BadRequestException("Choose a valid product category.");
+    let sizeInventory: ReturnType<typeof parseSizeInventory> = [];
+    let stockQuantity: number;
+    if (isSizedCategory(category.slug)) {
+      const sizeSystem = parseSizeSystem(body.sizeSystem);
+      let rawSizeInventory: unknown;
+      try {
+        rawSizeInventory = typeof body.sizeInventory === "string"
+          ? JSON.parse(body.sizeInventory)
+          : body.sizeInventory;
+      } catch {
+        throw new BadRequestException("Clothing size inventory must be valid JSON.");
+      }
+      sizeInventory = parseSizeInventory(rawSizeInventory, sizeSystem);
+      stockQuantity = sizeInventory.reduce((total, item) => total + item.stockQuantity, 0);
+    } else {
+      const noSizeInventory = body.sizeInventory === undefined || body.sizeInventory === null ||
+        (typeof body.sizeInventory === "string" && ["", "[]"].includes(body.sizeInventory.trim())) ||
+        (Array.isArray(body.sizeInventory) && body.sizeInventory.length === 0);
+      if (!noSizeInventory) {
+        throw new BadRequestException("Sizes are only available for men's and women's collection products.");
+      }
+      stockQuantity = parseStockQuantity(body.stockQuantity);
+    }
 
     const savedImages: StoredImage[] = [];
     try {
@@ -278,6 +322,17 @@ export class SellerController {
           discountPrice,
           stockQuantity,
           status: "PENDING",
+          ...(sizeInventory.length > 0 ? {
+            variants: {
+              create: sizeInventory.map(({ size, stockQuantity: variantStock }) => ({
+                variantName: "Size",
+                variantValue: size,
+                priceAdjustment: new Prisma.Decimal(0),
+                stockQuantity: variantStock,
+                sku: randomUUID(),
+              })),
+            },
+          } : {}),
           ...(savedImages.length > 0 ? {
             images: {
               create: savedImages.map((image, sortOrder) => ({
@@ -294,6 +349,105 @@ export class SellerController {
       await Promise.all(savedImages.map((image) => this.imageStorage.removeImage(image)));
       throw error;
     }
+  }
+
+  @Post("products/:id/sizes")
+  async addProductSizes(
+    @Headers("authorization") authorization: string | undefined,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    const userId = getUserIdFromAuthorization(authorization);
+    if (!isRecord(body)) throw new BadRequestException("Choose the new product sizes and quantities.");
+    const sizeSystem = parseSizeSystem(body.sizeSystem);
+    const sizeInventory = parseSizeInventory(body.sizes, sizeSystem);
+    const addedStock = sizeInventory.reduce((total, item) => total + item.stockQuantity, 0);
+    const seller = await this.prisma.sellerProfile.findUnique({
+      where: { userId },
+      select: { id: true, verificationStatus: true },
+    });
+    if (!seller || seller.verificationStatus !== "VERIFIED") {
+      throw new ConflictException("An active business profile is required to add product sizes.");
+    }
+
+    return this.prisma.$transaction(async (transaction) => {
+      const currentProduct = await transaction.product.findFirst({
+        where: { id, sellerId: seller.id },
+        select: {
+          id: true,
+          status: true,
+          updatedAt: true,
+        },
+      });
+      if (!currentProduct) throw new NotFoundException("Product not found for this business.");
+      if (currentProduct.status === "ARCHIVED") throw new ConflictException("Removed products cannot be changed.");
+      const lockedProduct = await transaction.product.updateMany({
+        where: {
+          id: currentProduct.id,
+          status: { not: "ARCHIVED" },
+          updatedAt: currentProduct.updatedAt,
+        },
+        data: { updatedAt: new Date(currentProduct.updatedAt.getTime() + 1) },
+      });
+      if (lockedProduct.count !== 1) {
+        throw new ConflictException("Product changed. Refresh the dashboard and try again.");
+      }
+      const product = await transaction.product.findUniqueOrThrow({
+        where: { id: currentProduct.id },
+        select: {
+          id: true,
+          stockQuantity: true,
+          category: { select: { slug: true } },
+          variants: {
+            where: { variantName: "Size" },
+            select: { variantValue: true },
+          },
+        },
+      });
+      if (!isSizedCategory(product.category.slug)) {
+        throw new BadRequestException("Sizes are only available for men's and women's collection products.");
+      }
+
+      const existingSystems = new Set(
+        product.variants.map((variant) => sizeSystemForValue(variant.variantValue)),
+      );
+      if (existingSystems.has(undefined) || existingSystems.size > 1) {
+        throw new ConflictException("This listing has incompatible existing size options and cannot accept more sizes.");
+      }
+      const existingSystem = existingSystems.values().next().value;
+      if (existingSystem && existingSystem !== sizeSystem) {
+        throw new BadRequestException("Use the same size system already assigned to this product.");
+      }
+      const existingSizes = new Set(product.variants.map((variant) => variant.variantValue));
+      if (sizeInventory.some((item) => existingSizes.has(item.size))) {
+        throw new ConflictException("One or more selected sizes are already listed. Update their stock instead.");
+      }
+
+      const nextStockQuantity = product.variants.length > 0
+        ? product.stockQuantity + addedStock
+        : addedStock;
+      if (nextStockQuantity > 2147483647) {
+        throw new BadRequestException("The total product stock is outside the supported range.");
+      }
+      await transaction.product.update({
+        where: { id: product.id },
+        data: { stockQuantity: nextStockQuantity },
+      });
+      await transaction.productVariant.createMany({
+        data: sizeInventory.map(({ size, stockQuantity }) => ({
+          productId: product.id,
+          variantName: "Size",
+          variantValue: size,
+          priceAdjustment: new Prisma.Decimal(0),
+          stockQuantity,
+          sku: randomUUID(),
+        })),
+      });
+      return {
+        addedSizes: sizeInventory.map(({ size }) => size),
+        stockQuantity: nextStockQuantity,
+      };
+    });
   }
 
   @Post("products/:id/images")
@@ -370,17 +524,89 @@ export class SellerController {
     if (!seller || seller.verificationStatus !== "VERIFIED") {
       throw new ConflictException("An active business profile is required to update stock.");
     }
-    const product = await this.prisma.product.findFirst({
-      where: { id, sellerId: seller.id },
-      select: { id: true, status: true },
+    return this.prisma.$transaction(async (transaction) => {
+      const product = await transaction.product.findFirst({
+        where: { id, sellerId: seller.id },
+        select: {
+          id: true,
+          status: true,
+          updatedAt: true,
+          variants: { where: { variantName: "Size" }, select: { id: true } },
+        },
+      });
+      if (!product) throw new NotFoundException("Product not found for this business.");
+      if (product.status === "ARCHIVED") throw new ConflictException("Removed products cannot be changed.");
+      if (product.variants.length > 0) {
+        throw new BadRequestException("Update stock for each size separately.");
+      }
+      const updatedProduct = await transaction.product.updateMany({
+        where: { id: product.id, status: { not: "ARCHIVED" }, updatedAt: product.updatedAt },
+        data: { stockQuantity },
+      });
+      if (updatedProduct.count !== 1) {
+        throw new ConflictException("Product changed. Refresh the dashboard and try again.");
+      }
+      return transaction.product.findUniqueOrThrow({
+        where: { id: product.id },
+        select: { id: true, stockQuantity: true },
+      });
     });
-    if (!product) throw new NotFoundException("Product not found for this business.");
-    if (product.status === "ARCHIVED") throw new ConflictException("Removed products cannot be changed.");
+  }
 
-    return this.prisma.product.update({
-      where: { id: product.id },
-      data: { stockQuantity },
-      select: { id: true, stockQuantity: true },
+  @Patch("products/:id/variants/:variantId/stock")
+  async updateProductVariantStock(
+    @Headers("authorization") authorization: string | undefined,
+    @Param("id") id: string,
+    @Param("variantId") variantId: string,
+    @Body() body: unknown,
+  ) {
+    const userId = getUserIdFromAuthorization(authorization);
+    if (!isRecord(body) || !("stockQuantity" in body)) {
+      throw new BadRequestException("Enter a stock quantity.");
+    }
+    const stockQuantity = parseStockQuantity(body.stockQuantity);
+    const seller = await this.prisma.sellerProfile.findUnique({
+      where: { userId },
+      select: { id: true, verificationStatus: true },
+    });
+    if (!seller || seller.verificationStatus !== "VERIFIED") {
+      throw new ConflictException("An active business profile is required to update stock.");
+    }
+    return this.prisma.$transaction(async (transaction) => {
+      const product = await transaction.product.findFirst({
+        where: { id, sellerId: seller.id },
+        select: { id: true, status: true },
+      });
+      if (!product) throw new NotFoundException("Product not found for this business.");
+      if (product.status === "ARCHIVED") throw new ConflictException("Removed products cannot be changed.");
+      const variant = await transaction.productVariant.findFirst({
+        where: { id: variantId, productId: product.id, variantName: "Size" },
+        select: { id: true, stockQuantity: true },
+      });
+      if (!variant) throw new NotFoundException("Size not found for this product.");
+      const difference = stockQuantity - variant.stockQuantity;
+      const updatedProduct = await transaction.product.updateMany({
+        where: {
+          id: product.id,
+          ...(difference > 0 ? { stockQuantity: { lte: 2147483647 - difference } } : {}),
+        },
+        data: { stockQuantity: { increment: difference } },
+      });
+      if (updatedProduct.count !== 1) {
+        throw new ConflictException("The product stock changed. Refresh the dashboard and try again.");
+      }
+      const updatedVariant = await transaction.productVariant.updateMany({
+        where: { id: variant.id, stockQuantity: variant.stockQuantity },
+        data: { stockQuantity },
+      });
+      if (updatedVariant.count !== 1) {
+        throw new ConflictException("This size stock changed. Refresh the dashboard and try again.");
+      }
+      const updatedProductStock = await transaction.product.findUniqueOrThrow({
+        where: { id: product.id },
+        select: { stockQuantity: true },
+      });
+      return { id: variant.id, stockQuantity, productStockQuantity: updatedProductStock.stockQuantity };
     });
   }
 

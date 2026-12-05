@@ -9,6 +9,13 @@ export type CatalogProduct = {
   category?: { name: string } | null;
   seller?: { businessName: string } | null;
   images?: { id?: string; imageUrl: string; isPrimary: boolean; sortOrder: number }[];
+  variants?: {
+    id: string;
+    variantName: string;
+    variantValue: string;
+    priceAdjustment: string | number;
+    inStock: boolean;
+  }[];
 };
 
 export const productPhotos: Record<string, string> = {

@@ -87,6 +87,7 @@ export class OrdersController {
                 quantity: true,
                 unitPrice: true,
                 subtotal: true,
+                variant: { select: { variantName: true, variantValue: true } },
               },
             },
           },
@@ -106,7 +107,7 @@ export class OrdersController {
       throw new BadRequestException("Your cart is empty or invalid.");
     }
 
-    const quantities = new Map<string, number>();
+    const quantities = new Map<string, { productId: string; variantId?: string; quantity: number }>();
     for (const item of body.items) {
       const requestedQuantity = isRecord(item) ? item.quantity : undefined;
       if (!isRecord(item) || typeof item.productId !== "string" ||
@@ -115,11 +116,17 @@ export class OrdersController {
         throw new BadRequestException("The cart contains an invalid product or quantity.");
       }
       const productId = item.productId.trim();
-      const quantity = (quantities.get(productId) || 0) + requestedQuantity;
+      if (item.variantId !== undefined && item.variantId !== null &&
+          (typeof item.variantId !== "string" || !item.variantId.trim())) {
+        throw new BadRequestException("The cart contains an invalid product size.");
+      }
+      const variantId = typeof item.variantId === "string" ? item.variantId.trim() : undefined;
+      const key = `${productId}:${variantId || ""}`;
+      const quantity = (quantities.get(key)?.quantity || 0) + requestedQuantity;
       if (quantity > 99) {
         throw new BadRequestException("Product quantities cannot exceed 99.");
       }
-      quantities.set(productId, quantity);
+      quantities.set(key, { productId, variantId, quantity });
     }
     const shippingAddress = parseShippingAddress(body.shippingAddress);
     const paymentMethod = body.paymentMethod === undefined ? "CASH_ON_DELIVERY" : body.paymentMethod;
@@ -127,25 +134,58 @@ export class OrdersController {
       throw new BadRequestException("Choose cash on delivery or online payment.");
     }
     const products = await this.prisma.product.findMany({
-      where: { id: { in: Array.from(quantities.keys()) }, status: "ACTIVE" },
-      select: { id: true, name: true, sellerId: true, price: true, discountPrice: true, stockQuantity: true },
+      where: { id: { in: Array.from(new Set(Array.from(quantities.values(), (item) => item.productId))) }, status: "ACTIVE" },
+      select: {
+        id: true,
+        name: true,
+        sellerId: true,
+        price: true,
+        discountPrice: true,
+        stockQuantity: true,
+        variants: {
+          where: { variantName: "Size" },
+          select: { id: true, variantValue: true, priceAdjustment: true, stockQuantity: true },
+        },
+      },
     });
-    if (products.length !== quantities.size) {
+    const productIds = new Set(products.map((product) => product.id));
+    if (Array.from(quantities.values()).some((item) => !productIds.has(item.productId))) {
       throw new BadRequestException("One or more products in your cart are no longer available.");
     }
 
     const productById = new Map(products.map((product) => [product.id, product]));
-    const lineItems = Array.from(quantities, ([productId, quantity]) => {
+    const productQuantities = new Map<string, number>();
+    const lineItems = Array.from(quantities.values(), ({ productId, variantId, quantity }) => {
       const product = productById.get(productId);
       if (!product) throw new BadRequestException("A product in your cart is no longer available.");
-      if (quantity > product.stockQuantity) {
+      productQuantities.set(productId, (productQuantities.get(productId) || 0) + quantity);
+      const sizeVariants = product.variants;
+      if (sizeVariants.length > 0 && !variantId) {
+        throw new BadRequestException(`Choose a size for ${product.name} before placing your order.`);
+      }
+      const variant = variantId ? sizeVariants.find((item) => item.id === variantId) : undefined;
+      if (variantId && !variant) {
+        throw new BadRequestException(`The selected size for ${product.name} is no longer available.`);
+      }
+      if (variant && quantity > variant.stockQuantity) {
         throw new BadRequestException(
-          `${product.name} does not have enough stock for this quantity; reduce the quantity and try again.`,
+          `${product.name} in size ${variant.variantValue} does not have enough stock; reduce the quantity and try again.`,
         );
       }
-      const unitPrice = product.discountPrice ?? product.price;
-      return { product, quantity, unitPrice, subtotal: unitPrice.mul(quantity) };
+      const unitPrice = (product.discountPrice ?? product.price).add(variant?.priceAdjustment ?? 0);
+      if (unitPrice.lte(0)) {
+        throw new BadRequestException(`${product.name} has an invalid price for the selected size.`);
+      }
+      return { product, variant, quantity, unitPrice, subtotal: unitPrice.mul(quantity) };
     });
+    for (const [productId, quantity] of productQuantities) {
+      const product = productById.get(productId);
+      if (product && quantity > product.stockQuantity) {
+        throw new BadRequestException(
+          `${product.name} does not have enough total stock; reduce the quantity and try again.`,
+        );
+      }
+    }
     const subtotal = lineItems.reduce(
       (total, item) => total.add(item.subtotal),
       new Prisma.Decimal(0),
@@ -209,18 +249,58 @@ export class OrdersController {
           }
         }
 
-        for (const item of [...lineItems].sort((left, right) => left.product.id.localeCompare(right.product.id))) {
+        for (const [productId, quantity] of Array.from(productQuantities).sort(([left], [right]) => left.localeCompare(right))) {
           const reserved = await transaction.product.updateMany({
             where: {
-              id: item.product.id,
+              id: productId,
               status: "ACTIVE",
+              stockQuantity: { gte: quantity },
+            },
+            data: { stockQuantity: { decrement: quantity } },
+          });
+          if (reserved.count !== 1) {
+            const product = productById.get(productId);
+            throw new BadRequestException(
+              `${product?.name || "A product"} no longer has enough stock; refresh your cart and try again.`,
+            );
+          }
+        }
+        for (const productId of productQuantities.keys()) {
+          const currentSizes = await transaction.productVariant.findMany({
+            where: { productId, variantName: "Size" },
+            select: { id: true, variantValue: true, stockQuantity: true },
+          });
+          const currentSizeById = new Map(currentSizes.map((variant) => [variant.id, variant]));
+          for (const item of lineItems.filter((lineItem) => lineItem.product.id === productId)) {
+            if (currentSizes.length > 0 && !item.variant) {
+              throw new BadRequestException(`Choose a size for ${item.product.name} before placing your order.`);
+            }
+            if (item.variant && !currentSizeById.has(item.variant.id)) {
+              throw new BadRequestException(`The selected size for ${item.product.name} is no longer available.`);
+            }
+            const currentVariant = item.variant ? currentSizeById.get(item.variant.id) : undefined;
+            if (currentVariant && currentVariant.stockQuantity < item.quantity) {
+              throw new BadRequestException(
+                `${item.product.name} in size ${currentVariant.variantValue} no longer has enough stock.`,
+              );
+            }
+          }
+        }
+        for (const item of [...lineItems].sort((left, right) =>
+          left.product.id.localeCompare(right.product.id) ||
+          (left.variant?.id || "").localeCompare(right.variant?.id || ""))) {
+          if (!item.variant) continue;
+          const reserved = await transaction.productVariant.updateMany({
+            where: {
+              id: item.variant.id,
+              productId: item.product.id,
               stockQuantity: { gte: item.quantity },
             },
             data: { stockQuantity: { decrement: item.quantity } },
           });
           if (reserved.count !== 1) {
             throw new BadRequestException(
-              `${item.product.name} no longer has enough stock; refresh your cart and try again.`,
+              `${item.product.name} in size ${item.variant.variantValue} no longer has enough stock; refresh your cart and try again.`,
             );
           }
         }
@@ -253,8 +333,9 @@ export class OrdersController {
               sellerId,
               subtotal: sellerSubtotal,
               items: {
-                create: sellerItems.map(({ product, quantity, unitPrice, subtotal: itemSubtotal }) => ({
+                create: sellerItems.map(({ product, variant, quantity, unitPrice, subtotal: itemSubtotal }) => ({
                   productId: product.id,
+                  variantId: variant?.id,
                   productNameSnapshot: product.name,
                   unitPrice,
                   quantity,
