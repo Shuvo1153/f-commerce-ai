@@ -4,7 +4,7 @@
   "scripts": {
     "dev": "npm --prefix .. run dev:all",
     "present": "npm --prefix .. run present",
-    "dev:web": "next dev",
+    "dev:web": "node ../scripts/wait-for-backend.js && next dev --port 3000",
     "build": "next build",
     "start": "next start"
   },

@@ -39,6 +39,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export class SslcommerzService {
   constructor(private readonly prisma: PrismaService) {}
 
+  isConfigured(): boolean {
+    try {
+      this.getConfig();
+      return true;
+    } catch (error) {
+      if (error instanceof InternalServerErrorException) return false;
+      throw error;
+    }
+  }
+
   assertConfigured() {
     this.getConfig();
   }

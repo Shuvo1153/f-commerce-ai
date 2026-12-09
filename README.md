@@ -32,7 +32,8 @@ E-commerce marketplace based on the supplied technical architecture.
    npm.cmd run dev
    ```
 
-Run `npm.cmd run dev` from the project root or the `frontend` folder to start both the frontend and backend together. The storefront runs at `http://localhost:3000`.
+Run `npm.cmd run dev` from the project root or the `frontend` folder to start both the frontend and backend together. The storefront waits for the backend health check before starting and runs at `http://localhost:3000`.
+Run this command only once at a time. If port 3000 is already in use, stop the other dev session before starting another; multiple Next.js dev servers share the same build-output directory.
 
 The shopping assistant accepts JPG, PNG, and WebP product photos up to 5 MB. It analyzes the photo with the configured Groq vision model, searches active in-stock products, and visually compares the closest catalog images before recommending them. Uploaded photos are sent to Groq for analysis and are not saved as store products or uploaded to image storage.
 

@@ -97,6 +97,7 @@ export default function Home() {
   const [checkoutError, setCheckoutError] = useState("");
   const [orderConfirmation, setOrderConfirmation] = useState<OrderConfirmation | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<"CASH_ON_DELIVERY" | "SSLCOMMERZ">("CASH_ON_DELIVERY");
+  const [onlinePaymentAvailable, setOnlinePaymentAvailable] = useState<boolean | null>(null);
   const [defaultAddress, setDefaultAddress] = useState<SavedAddress | null>(null);
   const [deliveryChoice, setDeliveryChoice] = useState<"default" | "new">("new");
   const [shippingAddress, setShippingAddress] = useState<ShippingAddress>({
@@ -152,6 +153,36 @@ export default function Home() {
       .then(setProducts)
       .catch(() => setError("Products couldn’t load. Please check that the API and database are running, then refresh."))
       .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${apiUrl}/payments/availability`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Online payment availability could not be checked.");
+        const availability: unknown = await response.json();
+        if (typeof availability !== "object" || availability === null ||
+            !("onlinePaymentsAvailable" in availability) ||
+            typeof availability.onlinePaymentsAvailable !== "boolean") {
+          throw new Error("Online payment availability response was invalid.");
+        }
+        return availability.onlinePaymentsAvailable;
+      })
+      .then((available) => {
+        if (!active) return;
+        setOnlinePaymentAvailable(available);
+        if (!available) setPaymentMethod("CASH_ON_DELIVERY");
+      })
+      .catch((requestError: Error) => {
+        console.warn("Could not check online payment availability.", requestError);
+        if (active) {
+          setOnlinePaymentAvailable(false);
+          setPaymentMethod("CASH_ON_DELIVERY");
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -554,9 +585,17 @@ export default function Home() {
                       type="radio"
                       name="paymentMethod"
                       checked={paymentMethod === "SSLCOMMERZ"}
+                      disabled={onlinePaymentAvailable !== true}
                       onChange={() => setPaymentMethod("SSLCOMMERZ")}
                     />
-                    <span><strong>Online payment</strong><small>Pay securely with bKash, Nagad, or other available methods on SSLCommerz.</small></span>
+                    <span>
+                      <strong>Online payment</strong>
+                      <small>{onlinePaymentAvailable === true
+                        ? "Pay securely with bKash, Nagad, or other available methods on SSLCommerz."
+                        : onlinePaymentAvailable === false
+                          ? "Unavailable in this environment. Cash on delivery is available."
+                          : "Checking availability…"}</small>
+                    </span>
                   </label>
                 </fieldset>
                 {checkoutLoading ? (

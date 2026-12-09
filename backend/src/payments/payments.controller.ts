@@ -11,6 +11,11 @@ export class PaymentsController {
     private readonly sslcommerz: SslcommerzService,
   ) {}
 
+  @Get("availability")
+  getAvailability() {
+    return { onlinePaymentsAvailable: this.sslcommerz.isConfigured() };
+  }
+
   @Get("orders/:orderNumber")
   async getOrderPaymentStatus(
     @Headers("authorization") authorization: string | undefined,
