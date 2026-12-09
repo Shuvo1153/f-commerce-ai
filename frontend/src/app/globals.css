@@ -978,6 +978,11 @@ button { cursor: pointer; }
 :root[data-theme="dark"] .ai-chat-form-controls .ai-chat-attach { border-color: var(--line); background: var(--surface-raised); color: #b7e7c8; }
 :root[data-theme="dark"] .ai-chat-attachment-preview { border-color: var(--line); background: var(--surface-raised); }
 :root[data-theme="dark"] .ai-chat-attachment-preview strong { color: var(--ink); }
+:root[data-theme="dark"] .ai-chat-assistant { border-color: var(--line); background: var(--surface-raised); color: var(--ink); }
+:root[data-theme="dark"] .ai-chat-assistant p { color: var(--ink); }
+:root[data-theme="dark"] .cart-item-quantity button { border-color: var(--line); background: var(--surface-raised); color: #b7e7c8; }
+:root[data-theme="dark"] .ai-chat-prompts button { border-color: var(--line); background: var(--surface-raised); color: #b7e7c8; }
+:root[data-theme="dark"] .ai-chat-disclaimer { background: var(--surface); color: var(--muted); }
 :root[data-theme="dark"] :is(input, textarea)::placeholder { color: #829087; }
 :root[data-theme="dark"] :is(.product-image, .featured-carousel, .product-detail-image, .new-arrival-image-link, .business-image-preview img, .business-product-placeholder, .admin-review-card > .business-product-placeholder) {
   background: #202b24;
