@@ -1,38 +1,46 @@
 import { BadRequestException, Injectable, InternalServerErrorException } from "@nestjs/common";
 import { randomUUID } from "crypto";
-import { mkdir, unlink, writeFile } from "fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "fs/promises";
 import { join } from "path";
 
 export type UploadedImage = { buffer: Buffer; mimetype: string };
 export type StoredImage = { path?: string; storagePath?: string; url: string };
 
 const uploadsDirectory = join(__dirname, "..", "..", "..", "uploads");
-const imageTypes = {
-  jpg: "image/jpeg",
-  png: "image/png",
-  webp: "image/webp",
-} as const;
+const maxVisionProductImageSize = 4 * 1024 * 1024;
+const localProductImagePrefix = "/api/v1/seller/product-images/";
+
+export function detectImageMimeType(buffer: Buffer): string | null {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return "image/png";
+  }
+  if (buffer.length >= 12 &&
+      buffer.toString("ascii", 0, 4) === "RIFF" &&
+      buffer.toString("ascii", 8, 12) === "WEBP") {
+    return "image/webp";
+  }
+  return null;
+}
+
+export function validateUploadedImage(file: UploadedImage): string {
+  const contentType = detectImageMimeType(file.buffer);
+  if (!contentType) {
+    throw new BadRequestException("The uploaded file is not a valid JPEG, PNG, or WebP image.");
+  }
+  if (file.mimetype !== contentType) {
+    throw new BadRequestException("The uploaded image type does not match its file contents.");
+  }
+  return contentType;
+}
 
 @Injectable()
 export class ImageStorageService {
   async saveImage(file: UploadedImage, localRoute: string, folder?: string): Promise<StoredImage> {
-    let extension: keyof typeof imageTypes;
-    if (file.buffer.length >= 3 && file.buffer[0] === 0xff && file.buffer[1] === 0xd8 && file.buffer[2] === 0xff) {
-      extension = "jpg";
-    } else if (file.buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-      extension = "png";
-    } else if (file.buffer.length >= 12 &&
-        file.buffer.toString("ascii", 0, 4) === "RIFF" &&
-        file.buffer.toString("ascii", 8, 12) === "WEBP") {
-      extension = "webp";
-    } else {
-      throw new BadRequestException("The uploaded file is not a valid JPEG, PNG, or WebP image.");
-    }
-
-    const contentType = imageTypes[extension];
-    if (file.mimetype !== contentType) {
-      throw new BadRequestException("The uploaded image type does not match its file contents.");
-    }
+    const contentType = validateUploadedImage(file);
+    const extension = contentType === "image/jpeg" ? "jpg" : contentType === "image/png" ? "png" : "webp";
 
     const filename = `${randomUUID()}.${extension}`;
     const storage = this.getSupabaseStorageConfig();
@@ -99,6 +107,59 @@ export class ImageStorageService {
 
   getLocalImagePath(filename: string) {
     return join(uploadsDirectory, filename);
+  }
+
+  async getVisionImageUrl(imageUrl: string): Promise<string | null> {
+    let localPath = imageUrl;
+    if (!localPath.startsWith(localProductImagePrefix)) {
+      const backendOrigin = process.env.PUBLIC_BACKEND_URL?.trim();
+      if (!backendOrigin) return this.getSupabaseVisionImageUrl(imageUrl);
+      try {
+        const image = new URL(imageUrl);
+        const backend = new URL(backendOrigin);
+        if (image.origin !== backend.origin) return this.getSupabaseVisionImageUrl(imageUrl);
+        localPath = image.pathname;
+      } catch {
+        return this.getSupabaseVisionImageUrl(imageUrl);
+      }
+    }
+
+    if (!localPath.startsWith(localProductImagePrefix)) {
+      return this.getSupabaseVisionImageUrl(imageUrl);
+    }
+    const filename = localPath.slice(localProductImagePrefix.length);
+    if (!/^[0-9a-f-]{36}\.(jpg|png|webp)$/.test(filename)) return null;
+
+    let buffer: Buffer;
+    try {
+      buffer = await readFile(this.getLocalImagePath(filename));
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+      throw error;
+    }
+    if (buffer.length > maxVisionProductImageSize) return null;
+    const contentType = detectImageMimeType(buffer);
+    if (!contentType) return null;
+    return `data:${contentType};base64,${buffer.toString("base64")}`;
+  }
+
+  private getSupabaseVisionImageUrl(imageUrl: string): string | null {
+    const storage = this.getSupabaseStorageConfig();
+    if (!storage) return null;
+    try {
+      const image = new URL(imageUrl);
+      const storageUrl = new URL(storage.url);
+      const publicPath = `/storage/v1/object/public/${encodeURIComponent(storage.bucket)}/`;
+      const objectName = image.pathname.slice(publicPath.length);
+      if (image.origin !== storageUrl.origin || !image.pathname.startsWith(publicPath) ||
+          !/^[0-9a-f-]{36}\.(jpg|png|webp)$/.test(objectName) ||
+          image.username || image.password) {
+        return null;
+      }
+      return imageUrl;
+    } catch {
+      return null;
+    }
   }
 
   private getSupabaseStorageConfig() {

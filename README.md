@@ -13,6 +13,7 @@ E-commerce marketplace based on the supplied technical architecture.
 
 1. Copy `.env.example` to `.env`.
 2. Set `GROQ_API_KEY` in `.env` to enable the shopping assistant. The store works without it.
+   Image-based product search uses `GROQ_VISION_MODEL` (default `qwen/qwen3.8-27b`), which must be available to your Groq API key.
 3. Start PostgreSQL:
    ```bash
    docker compose up -d postgres
@@ -32,6 +33,8 @@ E-commerce marketplace based on the supplied technical architecture.
    ```
 
 Run `npm.cmd run dev` from the project root or the `frontend` folder to start both the frontend and backend together. The storefront runs at `http://localhost:3000`.
+
+The shopping assistant accepts JPG, PNG, and WebP product photos up to 5 MB. It analyzes the photo with the configured Groq vision model, searches active in-stock products, and visually compares the closest catalog images before recommending them. Uploaded photos are sent to Groq for analysis and are not saved as store products or uploaded to image storage.
 
 ## Homepage featured products
 

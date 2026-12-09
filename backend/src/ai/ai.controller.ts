@@ -1,4 +1,15 @@
-import { Body, Controller, HttpException, HttpStatus, Ip, Post } from "@nestjs/common";
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  HttpException,
+  HttpStatus,
+  Ip,
+  Post,
+  UploadedFile,
+  UseInterceptors,
+} from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
 import { AiService } from "./ai.service";
 
 @Controller("ai")
@@ -14,9 +25,23 @@ export class AiController {
   }
 
   @Post("chat")
-  chat(@Ip() ip: string, @Body() body: unknown) {
+  @UseInterceptors(FileInterceptor("image", {
+    limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 2, fieldSize: 64 * 1024 },
+    fileFilter: (_request, file, callback) => {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
+        callback(new BadRequestException("Upload a JPEG, PNG, or WebP product image."), false);
+        return;
+      }
+      callback(null, true);
+    },
+  }))
+  chat(
+    @Ip() ip: string,
+    @Body() body: unknown,
+    @UploadedFile() image?: { buffer: Buffer; mimetype: string },
+  ) {
     this.enforceRateLimit(ip);
-    return this.aiService.chat(body);
+    return this.aiService.chat(body, image);
   }
 
   private enforceRateLimit(ip: string) {
