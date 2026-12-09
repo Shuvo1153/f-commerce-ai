@@ -121,7 +121,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function extractJsonObject(content: string): unknown {
+export function extractJsonObject(content: string): unknown {
   const trimmed = content.trim();
   const candidates = [trimmed];
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
@@ -151,7 +151,7 @@ function extractJsonObject(content: string): unknown {
       } else if (character === "{") {
         if (depth === 0) start = index;
         depth++;
-      } else if (character === "}") {
+      } else if (character === "}" && depth > 0) {
         depth--;
         if (depth === 0 && start >= 0) {
           const possibleJson = candidate.slice(start, index + 1);
